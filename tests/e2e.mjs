@@ -27,9 +27,10 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.ge
 const V1 = {
   log: {
     [day(1)]: [{ ex: "Bench press", sets: [{ reps: 10, kg: 60 }, { reps: 8, kg: 62.5 }], t: 1 }, { ex: "Treadmill", sets: [{ min: 15 }], t: 2 }, { ex: "My crunch", sets: [{ reps: 20, kg: 0 }], t: 3 }],
-    [day(9)]: [{ ex: "Squat", sets: [{ reps: 5, kg: 100 }], t: 4 }]
+    [day(9)]: [{ ex: "Squat", sets: [{ reps: 5, kg: 100 }], t: 4 }, { ex: "Bent Over Two-Arm Long Bar Row", sets: [{ reps: 10, kg: 40 }], t: 5 }]
   },
   custom: [["My crunch", ["Abs"]]],
+  fav: ["Alternating Kettlebell Row"],
   goals: { sets: 12, groups: 3, cardio: 20 }
 };
 
@@ -57,6 +58,10 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   // ---- v1 data still works (migration is additive)
   let s = await st();
   ok(s.log[day(1)].length === 3 && s.log[day(1)][0].ex === "Bench press" && s.custom[0][0] === "My crunch", "v1 log and custom exercises kept as-is");
+  ok(s.log[day(9)][1].ex === "Bent over two-arm long bar row" && s.fav[0] === "Alternating kettlebell row", "v2.0 title-case names renamed to sentence case in log and favourites");
+  ok(await page.evaluate(() => CAT_ALL.filter(e => !e.custom && !e.pop && /\s[A-Z][a-z]/.test(e.name.replace(/\b(Arnold|Zottman|Romanian|Russian|Turkish|Bulgarian|Smith|Jefferson|Bradford|Rocky|Cuban|Saxon|Pallof|Atlas|Gironda|Zercher|Hindu|Spider|Yates|Scott|Anderson|Svend)\b/g, ""))).length) === 0, "exercise names in sentence case (acronyms and proper names kept)");
+  const tbBg = await page.evaluate(() => getComputedStyle(document.querySelector(".tabbar")).backgroundColor);
+  ok(tbBg === "rgb(18, 18, 20)", "tab bar opaque #121214 (" + tbBg + ")");
   ok(await page.locator(".week button").count() === 7, "week strip shows 7 days");
   await page.click(".tabbar [data-t=history]");
   await page.waitForTimeout(350);

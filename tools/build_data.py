@@ -64,6 +64,22 @@ def uniq(xs):
         if x not in out: out.append(x)
     return out
 
+# Sentence case: first letter up, the rest lower, but keep acronyms (EZ, SMR, JM, IT), single-letter shapes (T-bar, V-bar)
+# and proper names (Arnold press, Romanian deadlift, Smith machine…).
+PROPER = {"arnold", "zottman", "romanian", "russian", "turkish", "bulgarian", "smith", "jefferson", "bradford", "rocky",
+          "cuban", "saxon", "pallof", "atlas", "gironda", "zercher", "hindu", "spider", "yates", "scott", "anderson", "svend"}
+def sentence(n):
+    out, first = [], not n[0].isdigit()  # "3/4 sit-up": the number is the first word
+    for tok in re.split(r"([A-Za-z][A-Za-z']*)", n):
+        if not tok or not tok[0].isalpha(): out.append(tok); continue
+        if len(tok) >= 2 and tok.isupper(): out.append(tok)            # acronym
+        elif len(tok) == 1 and tok.isupper() and not first: out.append(tok)  # T-bar, V-bar
+        elif tok.lower() in PROPER: out.append(tok.capitalize())
+        elif first: out.append(tok[0].upper() + tok[1:].lower())
+        else: out.append(tok.lower())
+        first = False
+    return "".join(out)
+
 EQUIP = {None: "none", "body only": "body", "e-z curl bar": "ez bar", "kettlebells": "kettlebell",
          "exercise ball": "ball", "medicine ball": "med ball", "foam roll": "foam roller"}
 
@@ -79,12 +95,12 @@ for x in src:
         flags = 1
         alt = n
     else:
-        name = n
+        name = sentence(n)
         ms = obliques(n, uniq(mus(m, n) for m in x["primaryMuscles"]))
         sec = [m for m in uniq(mus(s, n) for s in x["secondaryMuscles"]) if m not in ms]
         if kind == "c": sec, ms = [], ["Cardio"]
         flags = 0
-        alt = ""
+        alt = n if name != n else ""  # original name, so entries saved under it get renamed in the app
     if x["images"]: flags |= 2
     eq = EQUIP.get(x["equipment"], x["equipment"])
     rows.append([i, name, kind, eq, ms, sec, x["level"][0], flags, alt])

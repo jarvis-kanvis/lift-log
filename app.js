@@ -49,6 +49,13 @@ function rebuildIndex() {
   CAT_ALL.forEach(e => e.q = (e.name + " " + (e.alt || "") + " " + e.m.join(" ") + " " + (GROUP_OF[e.m[0]] || "") + " " + (EQUIP_LABEL[e.eq] || "") + (e.kind === "s" ? " stretch" : "")).toLowerCase());
 }
 let CAT_ALL = [];
+function renameOld() { // v2.0 saved database names as-is ("Bent Over Two-Arm Long Bar Row"); v2.1 shows them in sentence case
+  const alias = new Map(); CAT.forEach(e => { if (e.alt && !BYNAME.has(e.alt)) alias.set(e.alt, e.name) });
+  let n = 0;
+  Object.values(S.log).forEach(ents => ents.forEach(en => { if (!BYNAME.has(en.ex) && alias.has(en.ex)) { en.ex = alias.get(en.ex); n++ } }));
+  S.fav = S.fav.map(f => !BYNAME.has(f) && alias.has(f) ? (n++, alias.get(f)) : f);
+  if (n) try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { }
+}
 function exOf(name) {
   return BYNAME.get(name) || { id: "", name, kind: "w", eq: "other", m: [], sec: [], unknown: true };
 }
@@ -662,7 +669,7 @@ function DayScreen(k) {
 async function boot() {
   if (/[?&]sim=1/.test(location.search)) document.documentElement.classList.add("sim");
   try { CAT = (await (await fetch("data/ex.json")).json()).map(exRec) } catch (e) { CAT = [] }
-  rebuildIndex();
+  rebuildIndex(); renameOld();
   document.body.append(hap, scrim, sheet, toastEl);
   const tb = document.createElement("nav"); tb.className = "tabbar";
   tb.innerHTML = `<div class="in">${TABS.map(([k, l, ic]) => `<button data-t="${k}" aria-label="${l}">${ic}<span>${l}</span></button>`).join("")}</div>`;
