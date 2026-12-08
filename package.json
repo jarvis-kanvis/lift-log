@@ -1,0 +1,12 @@
+{
+  "name": "lift-log",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:data": "python3 tools/build_data.py",
+    "test": "node tests/e2e.mjs webkit && node tests/e2e.mjs msedge"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

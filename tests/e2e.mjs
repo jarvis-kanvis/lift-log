@@ -1,0 +1,203 @@
+// End-to-end tests for Lift Log. Usage: node tests/e2e.mjs webkit|msedge
+// webkit = Playwright WebKit with the iPhone 15 profile; msedge = Microsoft Edge (Pixel 7 profile, then desktop).
+import { webkit, chromium, devices } from "playwright";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const engine = process.argv[2] || "webkit";
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml" };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  if (p.endsWith("/")) p += "index.html";
+  const f = path.join(ROOT, p);
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return }
+  res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream", "cache-control": "no-cache" });
+  fs.createReadStream(f).pipe(res);
+}).listen(0);
+const BASE = `http://localhost:${server.address().port}/`;
+
+let fails = 0, passes = 0;
+const ok = (cond, msg) => { if (cond) { passes++; console.log("  ✓ " + msg) } else { fails++; console.log("  ✗ " + msg) } };
+
+// v1 data exactly as the old app stored it
+const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
+const V1 = {
+  log: {
+    [day(1)]: [{ ex: "Bench press", sets: [{ reps: 10, kg: 60 }, { reps: 8, kg: 62.5 }], t: 1 }, { ex: "Treadmill", sets: [{ min: 15 }], t: 2 }, { ex: "My crunch", sets: [{ reps: 20, kg: 0 }], t: 3 }],
+    [day(9)]: [{ ex: "Squat", sets: [{ reps: 5, kg: 100 }], t: 4 }]
+  },
+  custom: [["My crunch", ["Abs"]]],
+  goals: { sets: 12, groups: 3, cardio: 20 }
+};
+
+async function run(browserType, ctxOpts, label, launchOpts = {}) {
+  console.log(`\n${label}`);
+  const browser = await browserType.launch(launchOpts);
+  const ctx = await browser.newContext({ ...ctxOpts });
+  const errors = [];
+  const page = await ctx.newPage();
+  const watch = p => { p.on("console", m => { if (m.type() === "error") errors.push(m.text() + " @" + (m.location().url || "").slice(-60)) }); p.on("pageerror", e => errors.push(String(e))) };
+  watch(page);
+  await page.addInitScript(v1 => { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("liftlog.v1", JSON.stringify(v1)); sessionStorage.setItem("seeded", "1") } }, V1);
+  await page.goto(BASE);
+  await page.waitForSelector(".tabbar");
+  const st = () => page.evaluate(() => JSON.parse(localStorage.getItem("liftlog.v1")));
+  const vis = s => page.locator(`.stack.on .screen:last-child ${s}`);
+
+  // ---- PWA manifest & head
+  const man = await page.evaluate(async () => { const l = document.querySelector('link[rel=manifest]'); const r = await fetch(l.href); return { ok: r.ok, ct: r.headers.get("content-type"), j: await r.json() } });
+  ok(man.ok && man.j.display === "standalone" && man.j.start_url === "./" && man.j.icons.some(i => i.sizes === "512x512") && man.j.icons.some(i => i.purpose === "maskable"), "manifest: standalone, start_url, 192/512/maskable icons");
+  const icons = await page.evaluate(async () => Promise.all(["icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", document.querySelector('link[rel=apple-touch-icon]').getAttribute("href")].map(async u => (await fetch(u)).ok)));
+  ok(icons.every(Boolean), "all icons and apple-touch-icon load");
+  ok(await page.evaluate(() => !!document.querySelector('meta[name=apple-mobile-web-app-capable][content=yes]') && /viewport-fit=cover/.test(document.querySelector('meta[name=viewport]').content)), "iOS standalone meta + viewport-fit=cover");
+
+  // ---- v1 data still works (migration is additive)
+  let s = await st();
+  ok(s.log[day(1)].length === 3 && s.log[day(1)][0].ex === "Bench press" && s.custom[0][0] === "My crunch", "v1 log and custom exercises kept as-is");
+  ok(await page.locator(".week button").count() === 7, "week strip shows 7 days");
+  await page.click(".tabbar [data-t=history]");
+  await page.waitForTimeout(350);
+  ok(await vis("[data-day]").count() === 2, "history lists both v1 training days");
+  await vis(`[data-day="${day(1)}"]`).click();
+  await page.waitForTimeout(450);
+  const dayText = await vis(".body").innerText();
+  ok(/Bench press/.test(dayText) && /62\.5 kg × 8/.test(dayText) && /15 min/.test(dayText) && /My crunch/.test(dayText), "day detail shows v1 sets, cardio and custom exercise");
+  await vis(".back").click(); await page.waitForTimeout(400);
+
+  // ---- body view from v1 data
+  await page.click(".tabbar [data-t=body]"); await page.waitForTimeout(300);
+  const bodyTxt = await vis(".body").innerText();
+  ok(/muscles trained in the last 7 days/.test(bodyTxt), "body view renders");
+  ok(await vis('svg [data-m="Mid chest"].k2').count() >= 1, "Mid chest lit on the figure from yesterday's bench press");
+  ok(await vis('svg [data-m="Quads"].k0').count() >= 1, "Quads grey (squat was 9 days ago)");
+  await vis('[data-mus="Rear delts"]').click(); await page.waitForTimeout(450);
+  ok(await vis("[data-ex]").count() > 5, "tapping a muscle lists exercises for it");
+  await vis(".back").click(); await page.waitForTimeout(400);
+
+  // ---- search & filters
+  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  const total = await page.evaluate(() => CAT_ALL.length);
+  ok(total >= 870, `catalogue has ${total} exercises (free-exercise-db + extras)`);
+  const recent = await vis("#res .list").first().locator("[data-ex]").evaluateAll(els => els.map(e => e.dataset.ex));
+  ok(recent[0] === "My crunch" && recent.includes("Bench press") && recent.includes("Treadmill"), "Recent section lists last-logged exercises first");
+  const t0 = Date.now();
+  await vis("#q").fill("lat pull");
+  const firstHit = await vis("#res [data-ex]").first().getAttribute("data-ex");
+  ok(/lat pulldown/i.test(firstHit), `search "lat pull" → ${firstHit} (${Date.now() - t0} ms)`);
+  await vis("#q").fill("db curl");
+  ok(/curl/i.test(await vis("#res [data-ex]").first().getAttribute("data-ex")) && /Dumbbell/.test(await vis("#res .row .meta").first().innerText()), "synonym search: db curl → dumbbell curls");
+  await vis("#q").fill("");
+  await vis('[data-g="Legs"]').click(); await page.waitForTimeout(150);
+  const legMeta = await vis("#res .row .meta").allInnerTexts();
+  ok(legMeta.length > 20 && legMeta.every(t => /Quads|Hamstrings|Glutes|Calves|Adductors|Abductors/.test(t)), "Legs filter shows only leg exercises");
+  await vis("#eq").click(); await page.waitForTimeout(350);
+  await page.click('.sheet [data-e="Dumbbell"]'); await page.waitForTimeout(350);
+  const dbMeta = await vis("#res .row .meta").allInnerTexts();
+  ok(dbMeta.length > 3 && dbMeta.every(t => /Dumbbell/.test(t)), "Equipment = Dumbbell narrows to dumbbell leg exercises");
+  await vis("#eq").click(); await page.waitForTimeout(350); await page.click('.sheet [data-e="Any"]'); await page.waitForTimeout(350);
+  await vis('[data-g="Cardio"]').click(); await page.waitForTimeout(150);
+  ok((await vis("#res .row .meta").allInnerTexts()).every(t => t === "Cardio"), "Cardio filter");
+  await vis('[data-g="All"]').click(); await page.waitForTimeout(150);
+  await vis("#q").fill("zzqx sled thing");
+  ok(await vis("#addc").count() === 1, "no match → offers to create the exercise");
+  await vis("#q").fill("");
+
+  // ---- logging flow: tap exercise, tap Log (2 taps per set)
+  await vis('[data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
+  ok(await page.evaluate(() => document.body.classList.contains("notabs")), "logger hides the tab bar (focused screen)");
+  ok(await vis("#in-kg").inputValue() === "60" && await vis("#in-reps").inputValue() === "10", "weight and reps prefilled from last time (set 1 of last session)");
+  ok(await vis("#in-kg").getAttribute("inputmode") === "decimal" && await vis("#in-reps").getAttribute("inputmode") === "numeric", "number keypads (decimal / numeric)");
+  await vis('.pm[data-k="kg"][data-d="2.5"]').click(); await vis('.pm[data-k="kg"][data-d="2.5"]').click();
+  ok(await vis("#in-kg").inputValue() === "65", "+ stepper adds 2.5 kg");
+  await vis('.pm[data-k="reps"][data-d="-1"]').click(); await vis('.pm[data-k="reps"][data-d="-1"]').click();
+  ok(await vis("#in-reps").inputValue() === "8", "− stepper removes a rep");
+  for (let i = 0; i < 3; i++) { await vis("#logbtn").click(); await page.waitForTimeout(250) }
+  s = await st();
+  const en = s.log[day(0)].find(e => e.ex === "Bench press");
+  ok(en && en.sets.length === 3 && en.sets.every(x => x.kg === 65 && x.reps === 8) && typeof en.t === "number", "3 sets saved in the v1 shape {ex, sets:[{reps,kg}], t}");
+  ok(await vis(".setlist .row").count() === 3 && /Log set 4/.test(await vis("#logbtn").innerText()), "set list and button update");
+  ok(await vis("#rest").count() === 1 && /\d:\d\d/.test(await vis("#rtm").innerText()), "rest timer shows after a set");
+  ok(await vis(".pr").count() >= 1, "new best (65 kg > 62.5 kg) is marked");
+  // nothing covered by the dock
+  const cover = await page.evaluate(() => { const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll"); sc.scrollTop = 1e6; const last = scr.querySelector(".setlist .row:last-child").getBoundingClientRect(), dock = scr.querySelector(".dock").getBoundingClientRect(); return { last: last.bottom, dock: dock.top } });
+  ok(cover.last <= cover.dock + 1, `last set (${Math.round(cover.last)}) sits above the dock (${Math.round(cover.dock)})`);
+  // delete + undo
+  await vis('.setlist [data-i="2"]').click(); await page.waitForTimeout(350);
+  await page.click("#delit"); await page.waitForTimeout(350);
+  ok((await st()).log[day(0)].find(e => e.ex === "Bench press").sets.length === 2, "delete a set");
+  await page.click(".toast button"); await page.waitForTimeout(200);
+  ok((await st()).log[day(0)].find(e => e.ex === "Bench press").sets.length === 3, "undo restores it");
+  await vis("#rx").click();
+  // favourite
+  await vis("#fav").click(); await page.waitForTimeout(100);
+  ok((await st()).fav.includes("Bench press"), "favourite saved");
+  await vis(".back").click(); await page.waitForTimeout(450);
+  ok(!(await page.evaluate(() => document.body.classList.contains("notabs"))), "tab bar back after leaving the logger");
+
+  // ---- cardio
+  await vis("#q").fill("treadmill");
+  await vis('#res [data-ex="Treadmill"]').click(); await page.waitForTimeout(450);
+  ok(await vis("#in-min").inputValue() === "15", "cardio prefilled with last minutes");
+  await vis('.pm[data-k="min"][data-d="5"]').click();
+  await vis("#logbtn").click(); await page.waitForTimeout(250);
+  ok((await st()).log[day(0)].find(e => e.ex === "Treadmill").sets[0].min === 20, "cardio saved as {min:20}");
+  await vis(".back").click(); await page.waitForTimeout(400);
+  await vis("#q").fill("");
+
+  // ---- rings on Today
+  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(1300);
+  const legend = await vis(".legend").innerText();
+  ok(/3\s*\/12/.test(legend.replace(/\n/g, " ")) && /20\s*\/20 min/.test(legend.replace(/\n/g, " ")), "Today rings: 3/12 sets, 20/20 min cardio");
+  const ringOff = await page.evaluate(() => +document.querySelector('.stack.on [data-ring=today] .ring-fg[data-k=cardio]').getAttribute("stroke-dashoffset"));
+  ok(ringOff < 0.5, "cardio ring closed");
+  ok(await vis(".list [data-ex]").count() === 2, "today's workout lists both exercises");
+
+  // ---- layout: tap targets & nothing under the tab bar
+  for (const t of ["today", "log", "body", "history"]) {
+    await page.click(`.tabbar [data-t=${t}]`); await page.waitForTimeout(350);
+    const r = await page.evaluate(() => {
+      const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll");
+      const small = [...scr.querySelectorAll("button")].filter(b => { const r = b.getBoundingClientRect(); if (!r.width) return false; const ext = b.classList.contains("chip") ? 8 : 0; return r.height + ext < 44 || r.width < 44 }).map(b => b.className + ":" + b.textContent.trim().slice(0, 20));
+      sc.scrollTop = 1e6;
+      const kids = [...scr.querySelectorAll(".body > *")].filter(x => x.getBoundingClientRect().height);
+      const lastB = kids[kids.length - 1].getBoundingClientRect().bottom, tb = document.querySelector(".tabbar").getBoundingClientRect().top;
+      sc.scrollTop = 0;
+      return { small, lastB, tb };
+    });
+    ok(!r.small.length, `${t}: every button ≥ 44 pt ${r.small.length ? JSON.stringify(r.small.slice(0, 4)) : ""}`);
+    ok(r.lastB <= r.tb + 1, `${t}: content ends above the tab bar when scrolled to the bottom`);
+  }
+
+  // ---- offline: service worker caches the shell
+  if (launchOpts.sw !== false) {
+    const swOk = await page.evaluate(async () => { if (!("serviceWorker" in navigator)) return "none"; const r = await navigator.serviceWorker.ready; return !!r.active });
+    if (swOk === true) {
+      await page.reload(); await page.waitForSelector(".tabbar"); await page.waitForTimeout(800);
+      await ctx.setOffline(true);
+      await page.reload(); await page.waitForSelector(".tabbar", { timeout: 8000 }).catch(() => { });
+      const off = await page.evaluate(() => ({ tabs: !!document.querySelector(".tabbar"), cat: typeof CAT_ALL !== "undefined" ? CAT_ALL.length : 0, controlled: !!navigator.serviceWorker.controller }));
+      ok(off.tabs && off.cat >= 870 && off.controlled, `offline reload works (controlled=${off.controlled}, ${off.cat} exercises)`);
+      await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+      const thumbOk = await page.evaluate(() => { const i = document.querySelector('.stack.on img.th'); return new Promise(r => { if (i.complete) r(i.naturalWidth > 0); else { i.onload = () => r(true); i.onerror = () => r(false) } }) });
+      ok(thumbOk, "thumbnail seen before shows offline");
+      await ctx.setOffline(false);
+    } else ok(false, "service worker registered (" + swOk + ")");
+  }
+
+  ok(errors.length === 0, `zero console errors${errors.length ? ": " + errors.slice(0, 5).join(" | ") : ""}`);
+  await browser.close();
+}
+
+try {
+  if (engine === "webkit") await run(webkit, { ...devices["iPhone 15"] }, "WebKit · iPhone 15");
+  else {
+    await run(chromium, { ...devices["Pixel 7"] }, "Microsoft Edge · Pixel 7 (mobile)", { channel: "msedge" });
+    await run(chromium, { viewport: { width: 1280, height: 860 } }, "Microsoft Edge · desktop 1280×860", { channel: "msedge" });
+  }
+} catch (e) { fails++; console.log("  ✗ crashed: " + (e.stack || e)) }
+server.close();
+console.log(`\n${passes} passed, ${fails} failed`);
+process.exit(fails ? 1 : 0);
