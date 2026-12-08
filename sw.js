@@ -1,5 +1,5 @@
 // Lift Log service worker: app shell precached, thumbnails and CDN images cached on first view.
-const VERSION = "v2.0.0"; // bump on every deploy so installed apps pick up the new files
+const VERSION = "v2.0.1"; // bump on every deploy so installed apps pick up the new files
 const SHELL = "liftlog-shell-" + VERSION, THUMBS = "liftlog-thumbs-v1", IMGS = "liftlog-img-v1";
 const FILES = ["./", "index.html", "app.css", "app.js", "data/ex.json", "data/how.json", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
@@ -9,8 +9,10 @@ self.addEventListener("install", e => {
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("liftlog-shell-") && k !== SHELL).map(k => caches.delete(k))))
-    .then(() => self.clients.claim()).then(warmThumbs));
+    .then(() => self.clients.claim()));
 });
+// The page asks for this after it loads. It must not run inside "activate": fetches wait for activation to finish.
+self.addEventListener("message", e => { if (e.data === "warm-thumbs") e.waitUntil(warmThumbs()) });
 // Fetch every thumbnail once (~4 MB) so the whole library browses offline at the gym.
 async function warmThumbs() {
   try {

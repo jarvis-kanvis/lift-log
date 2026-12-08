@@ -676,6 +676,7 @@ async function boot() {
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register("sw.js").catch(() => { });
+    navigator.serviceWorker.ready.then(r => setTimeout(() => r.active && r.active.postMessage("warm-thumbs"), 3000)).catch(() => { });
     // a new version took over: reload quietly, but never in the middle of logging
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !rest && !sheet.classList.contains("on") && Object.values(stacks).every(st => st.list.length === 1)) location.reload() });
   }
