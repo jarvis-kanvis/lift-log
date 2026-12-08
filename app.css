@@ -37,7 +37,8 @@ body.notabs .tabbar{transform:translateY(100%)}
 /* nav bar */
 .nav{position:absolute;top:0;left:0;right:0;z-index:5;height:calc(var(--sat) + var(--nav));padding-top:var(--sat);
   display:flex;align-items:center;justify-content:center;transition:background .2s,border-color .2s;border-bottom:.5px solid transparent}
-.nav.solid{background:rgba(18,18,20,.82);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom-color:var(--line)}
+.nav{background:var(--bg)}
+.nav.solid{background:#121214;border-bottom-color:var(--line)}
 .nav .t{font-weight:600;font-size:17px;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav.solid .t,.nav.always .t{opacity:1;transform:none}
 .nav .back{position:absolute;left:4px;bottom:0;height:44px;min-width:44px;padding:0 10px 0 4px;display:flex;align-items:center;gap:2px;color:var(--lime);font-size:17px}

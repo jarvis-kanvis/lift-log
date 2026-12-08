@@ -65,6 +65,8 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await page.waitForTimeout(450);
   const dayText = await vis(".body").innerText();
   ok(/Bench press/.test(dayText) && /62\.5 kg × 8/.test(dayText) && /15 min/.test(dayText) && /My crunch/.test(dayText), "day detail shows v1 sets, cardio and custom exercise");
+  const navDay = await page.evaluate(() => { const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll"); sc.scrollTop = 1e6; const nav = scr.querySelector(".nav"); return getComputedStyle(nav).backgroundColor });
+  ok(!/rgba\(.*,\s*0?\.\d+\)$/.test(navDay), "day screen nav opaque");
   await vis(".back").click(); await page.waitForTimeout(400);
 
   // ---- body view from v1 data
@@ -124,6 +126,10 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   // nothing covered by the dock
   const cover = await page.evaluate(() => { const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll"); sc.scrollTop = 1e6; const last = scr.querySelector(".setlist .row:last-child").getBoundingClientRect(), dock = scr.querySelector(".dock").getBoundingClientRect(); return { last: last.bottom, dock: dock.top } });
   ok(cover.last <= cover.dock + 1, `last set (${Math.round(cover.last)}) sits above the dock (${Math.round(cover.dock)})`);
+  // nav bar is opaque and pinned: nothing shows above or through it when scrolled
+  await page.evaluate(() => { document.querySelector(".stack.on .screen:last-child .scroll").scrollTop = 1e6 }); await page.waitForTimeout(150);
+  const navChk = await page.evaluate(() => { const scr = document.querySelector(".stack.on .screen:last-child"); const nav = scr.querySelector(".nav"), r = nav.getBoundingClientRect(); const bg = getComputedStyle(nav).backgroundColor; const hits = [2, r.height / 2, r.height - 2].map(y => nav.contains(document.elementFromPoint(r.width / 2, y)) || document.elementFromPoint(r.width / 2, y) === nav); return { top: r.top, solid: nav.classList.contains("solid"), opaque: !/rgba\(.*,\s*0?\.\d+\)$/.test(bg), hits } });
+  ok(navChk.top === 0 && navChk.solid && navChk.opaque && navChk.hits.every(Boolean), `logger nav pinned at top and opaque when scrolled ${JSON.stringify(navChk)}`);
   // delete + undo
   await vis('.setlist [data-i="2"]').click(); await page.waitForTimeout(350);
   await page.click("#delit"); await page.waitForTimeout(350);
