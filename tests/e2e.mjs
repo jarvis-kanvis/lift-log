@@ -218,7 +218,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await vis(".list [data-ex]").count() === 2, "today's workout lists both exercises");
 
   // ---- layout: tap targets & nothing under the tab bar
-  for (const t of ["today", "log", "body", "history"]) {
+  for (const t of ["today", "log", "progress", "body", "history"]) {
     await page.click(`.tabbar [data-t=${t}]`); await page.waitForTimeout(350);
     const r = await page.evaluate(() => {
       const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll");
@@ -342,6 +342,46 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await vis("[data-start]").first().click(); await page.waitForTimeout(700);
   sm = await small(); ok(!sm.length, "workout screen: every button ≥ 44 pt " + JSON.stringify(sm));
   await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#wdis"); await page.waitForTimeout(600);
+
+  // ---- v4: progress, charts, records (seeded history: bench press climbing over 6 weeks)
+  await page.evaluate(d => { const add = (k, ex, sets) => { S.log[k] = S.log[k] || []; S.log[k].push({ ex, sets, t: 1 }) };
+    add(d[14], "Bench press", [{ reps: 8, kg: 55 }, { reps: 8, kg: 55 }]); add(d[21], "Bench press", [{ reps: 8, kg: 52.5 }, { reps: 10, kg: 40, w: 1 }]);
+    add(d[35], "Bench press", [{ reps: 8, kg: 50 }]); add(d[42], "Bench press", [{ reps: 8, kg: 47.5 }]); add(d[42], "Squat", [{ reps: 5, kg: 90 }]); save() },
+    Object.fromEntries([14, 21, 35, 42].map(n => [n, day(n)])));
+  await page.click(".tabbar [data-t=progress]"); await page.waitForTimeout(500);
+  let pt = await vis(".body").innerText();
+  ok(/week(s)? streak/.test(pt) && /goal 3 a week/.test(pt), "Progress: streak with the weekly goal");
+  ok(await vis("svg.chart rect").count() === 12 && /this week/.test(await vis(".sec").first().innerText()), "weekly volume: 12 bars");
+  ok(await vis(".grow").count() === 6 && await vis(".grow .minibars").count() === 6, "volume by muscle group: 6 groups with 8-week bars");
+  const streakOk = await page.evaluate(() => { const days = new Set(trainedDays()); let n = 0; const res = []; for (let g = 1; g <= 3; g++) { S.goals.days = g; const got = streakInfo().n;
+      // brute force: walk back week by week from this Monday
+      const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7); let cnt = 0, first = true;
+      while (true) { let c = 0; for (let i = 0; i < 7; i++) { const x = new Date(d); x.setDate(d.getDate() + i); if (days.has(dkey(x))) c++ } if (c >= g) cnt++; else if (!first) break; first = false; d.setDate(d.getDate() - 7) }
+      res.push([got, cnt]) } S.goals.days = 3; return res });
+  ok(streakOk.every(([a, b]) => a === b), "streak matches a brute-force count for goals of 1–3 days " + JSON.stringify(streakOk));
+  await vis('[data-prog="Bench press"]').click(); await page.waitForTimeout(450);
+  ok(await vis(".seg button").count() === 3 && /Est\. 1RM/.test(await vis(".seg .on").innerText()), "exercise progress: Weight / Volume / Est. 1RM, 1RM first");
+  const nPts = await vis("svg.chart [data-pi]").count();
+  ok(nPts === 6, `one point per session (${nPts})`);
+  ok(await vis("#cv").innerText() === "82.3 kg", `est. 1RM today: 65 kg × 8 → 82.3 kg (${await vis("#cv").innerText()})`);
+  await vis('.seg [data-m="kg"]').click(); await page.waitForTimeout(200);
+  ok(await vis("#cv").innerText() === "65 kg" && /\+\d+%/.test(await vis("#cd").innerText()), "Weight: top set and change over the period");
+  await vis('.seg [data-m="vol"]').click(); await page.waitForTimeout(200);
+  const b = await vis("svg.chart").boundingBox(); await page.mouse.click(b.x + b.width * 0.12, b.y + b.height / 2); await page.waitForTimeout(150);
+  ok(await vis("#cv").innerText() === "380 kg" && /47\.5 kg × 8/.test(await vis("#cd").innerText()), `tap the chart: first session's volume (${await vis("#cv").innerText()} · ${await vis("#cd").innerText()})`);
+  ok(/Best set\s*65 kg × 8/.test(await vis(".body").innerText()), "best set listed");
+  await vis(".back").click(); await page.waitForTimeout(400);
+  await vis("#recs").click(); await page.waitForTimeout(450);
+  const rec = await vis(".body").innerText();
+  ok(/Most improved/.test(rec) && /Bench press\s*63\.3 → 82\.3 kg\s*\+30%/.test(rec), "Records: Bench press most improved, 63.3 → 82.3 kg, +30%");
+  ok(/Squat[\s\S]*Best 100 kg × 5/.test(rec) && await vis('[data-prog="Squat"] .rt b').innerText() === "117 kg", "Records: best set and est. 1RM per lift (Squat 100 × 5 → 117 kg)");
+  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  await vis("#q").fill("bench press"); await vis('#res [data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
+  await vis("#seeprog").click(); await page.waitForTimeout(450);
+  ok(await vis("svg.chart").count() === 1 && await vis("h1").innerText() === "Bench press", "logger → See progress");
+  await vis(".back").click(); await page.waitForTimeout(400); await vis(".back").click(); await page.waitForTimeout(400); await vis("#q").fill("");
+  // a fresh install shows the empty state
+  ok(await page.evaluate(() => { const keep = S.log; S.log = {}; LAST = null; const d = document.createElement("div"); ProgressScreen.render({ body: d }); S.log = keep; LAST = null; return /Nothing to chart yet/.test(d.textContent) }), "Progress empty state");
 
   // ---- offline: service worker caches the shell
   if (launchOpts.sw !== false) {
