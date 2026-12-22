@@ -383,6 +383,49 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   // a fresh install shows the empty state
   ok(await page.evaluate(() => { const keep = S.log; S.log = {}; LAST = null; const d = document.createElement("div"); ProgressScreen.render({ body: d }); S.log = keep; LAST = null; return /Nothing to chart yet/.test(d.textContent) }), "Progress empty state");
 
+  // ---- v4: plate calculator and lb/kg
+  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  await vis("#q").fill("bench press"); await vis('#res [data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
+  await vis("#plates").click(); await page.waitForTimeout(350);
+  await page.fill("#ptg", "100"); await page.waitForTimeout(100);
+  ok(/Each side:\s*25 \+ 15/.test(await page.locator(".pline").innerText()) && await page.locator(".platevis .plate").count() === 2, "plates: 100 kg on a 20 kg bar → 25 + 15 each side");
+  await page.click('.sheet [data-bar="15"]'); await page.waitForTimeout(100);
+  ok(/25 \+ 15 \+ 2\.5/.test(await page.locator(".pline").innerText()), "15 kg bar → 25 + 15 + 2.5");
+  await page.click('.sheet [data-bar="20"]'); await page.fill("#ptg", "101"); await page.waitForTimeout(100);
+  ok(/Closest you can load: 100 kg/.test(await page.locator("#pout").innerText()) && /Use 100 kg/.test(await page.locator("#puse").innerText()), "unloadable target → closest load");
+  await page.fill("#ptg", "140"); await page.fill("#ptg", "140"); await page.waitForTimeout(100);
+  ok(/2 × 25 \+ 10/.test(await page.locator(".pline").innerText()), "repeated plates grouped: 140 kg → 2 × 25 + 10");
+  await page.click("#puse"); await page.waitForTimeout(350);
+  ok(await vis("#in-kg").inputValue() === "140", "Use fills the weight");
+  await vis(".back").click(); await page.waitForTimeout(400);
+  await vis("#q").fill("dumbbell curl"); await vis('#res [data-ex="Dumbbell bicep curl"], #res [data-ex]').first().click(); await page.waitForTimeout(450);
+  ok(await vis("#plates").count() === 0, "no plate button for non-barbell lifts");
+  await vis(".back").click(); await page.waitForTimeout(400); await vis("#q").fill("");
+  // pounds
+  await page.click(".tabbar [data-t=history]"); await page.waitForTimeout(400);
+  await vis("#unitb").click(); await page.waitForTimeout(350); await page.click('.sheet [data-u="lb"]'); await page.waitForTimeout(400);
+  ok((await st()).unit === "lb" && /Pounds/.test(await vis("#unitb").innerText()), "units: switched to pounds (saved)");
+  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  await vis("#q").fill("bench press"); await page.waitForTimeout(150);
+  ok(/143\.3 lb/.test(await vis('#res [data-ex="Bench press"] .lw').first().innerText()), "list hint in lb: 65 kg → 143.3 lb");
+  await vis('#res [data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
+  ok(await vis("#steps .unit").first().innerText() === "lb" && await vis('.pm[data-k="kg"][data-d="5"]').count() === 1, "stepper in lb with 5 lb steps");
+  await vis("#in-kg").fill("135"); await vis("#logbtn").click(); await page.waitForTimeout(300);
+  s = await st();
+  const lbSet = s.log[day(0)].find(e => e.ex === "Bench press").sets.slice(-1)[0];
+  ok(Math.abs(lbSet.kg - 61.2349) < 1e-3 && /135 lb × 10|135\s*lb\s*×\s*\d+/.test(await vis(".setlist .row:last-child").innerText().then(t => t.replace(/\n/g, " "))), `135 lb stored as kg (${lbSet.kg}) and shown as 135 lb`);
+  await vis("#plates").click(); await page.waitForTimeout(350); await page.fill("#ptg", "225"); await page.waitForTimeout(100);
+  ok(/2 × 45/.test(await page.locator(".pline").innerText()) && /45 lb/.test(await page.locator(".sheet .chips").innerText()), "plates in lb: 225 on a 45 lb bar → 2 × 45");
+  await page.mouse.click(200, 60); await page.waitForTimeout(350);
+  await vis("#rx").click().catch(() => { });
+  await vis(".back").click(); await page.waitForTimeout(400); await vis("#q").fill("");
+  await page.click(".tabbar [data-t=progress]"); await page.waitForTimeout(400); if (!(await vis("#recs").count())) { await page.click(".tabbar [data-t=progress]"); await page.waitForTimeout(500) } await vis("#recs").click(); await page.waitForTimeout(450);
+  ok(await vis('[data-prog="Squat"] .rt b').innerText() === "257 lb", `records in lb (Squat est. 1RM 116.7 kg → ${await vis('[data-prog="Squat"] .rt b').innerText()})`);
+  await vis(".back").click(); await page.waitForTimeout(400);
+  await page.click(".tabbar [data-t=history]"); await page.waitForTimeout(400);
+  await vis("#unitb").click(); await page.waitForTimeout(350); await page.click('.sheet [data-u="kg"]'); await page.waitForTimeout(400);
+  ok((await st()).unit === "kg" && Math.abs((await st()).log[day(0)].find(e => e.ex === "Bench press").sets.slice(-1)[0].kg - 61.2349) < 1e-3, "back to kg: stored value unchanged");
+
   // ---- offline: service worker caches the shell
   if (launchOpts.sw !== false) {
     const swOk = await page.evaluate(async () => { if (!("serviceWorker" in navigator)) return "none"; const r = await navigator.serviceWorker.ready; return !!r.active });
