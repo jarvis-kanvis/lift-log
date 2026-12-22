@@ -83,6 +83,10 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await vis('[data-mus="Rear delts"]').click(); await page.waitForTimeout(450);
   ok(await vis("[data-ex]").count() > 5, "tapping a muscle lists exercises for it");
   await vis(".back").click(); await page.waitForTimeout(400);
+  await vis('.list [data-mus="Mid chest"]').click(); await page.waitForTimeout(450);
+  const midHint = await vis('[data-ex="Bench press"] .lw').first().innerText().catch(() => "");
+  ok(/62\.5 kg\s*1d/.test(midHint), `body → Mid chest list shows last weight on Bench press ("${midHint.replace(/\n/g, " ")}")`);
+  await vis(".back").click(); await page.waitForTimeout(400);
 
   // ---- search & filters
   await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
@@ -112,6 +116,17 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await vis("#addc").count() === 1, "no match → offers to create the exercise");
   await vis("#q").fill("");
 
+  // ---- v3: last weight in list rows (only for exercises with history)
+  const rowHint = n => vis(`#res [data-ex="${n}"] .lw`).first().innerText().catch(() => "");
+  ok(/62\.5 kg\s*1d/.test(await rowHint("Bench press")), "list row: Bench press shows \"62.5 kg · 1d\"");
+  ok(/100 kg\s*9d/.test(await vis('#res [data-ex="Squat"] .lw').first().innerText().catch(() => "")) || !(await vis('#res [data-ex="Squat"]').count()), "list row: Squat shows 100 kg · 9d where listed");
+  ok(/20 reps/.test(await rowHint("My crunch")) && /15 min/.test(await rowHint("Treadmill")), "list row: bodyweight shows reps, cardio shows minutes");
+  const neverLogged = await page.evaluate(() => [...document.querySelectorAll('.stack.on .screen:last-child #res [data-ex]')].filter(b => !lastIdx().has(b.dataset.ex)).slice(0, 20).map(b => !!b.querySelector(".lw")));
+  ok(neverLogged.length > 5 && neverLogged.every(x => !x), "never-logged exercises have no hint");
+  await vis("#q").fill("bench press"); await page.waitForTimeout(150);
+  ok(/62\.5 kg/.test(await rowHint("Bench press")), "search results keep the hint");
+  await vis("#q").fill("");
+
   // ---- logging flow: tap exercise, tap Log (2 taps per set)
   await vis('[data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
   ok(await page.evaluate(() => document.body.classList.contains("notabs")), "logger hides the tab bar (focused screen)");
@@ -128,6 +143,10 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await vis(".setlist .row").count() === 3 && /Log set 4/.test(await vis("#logbtn").innerText()), "set list and button update");
   ok(await vis("#rest").count() === 1 && /\d:\d\d/.test(await vis("#rtm").innerText()), "rest timer shows after a set");
   ok(await vis(".pr").count() >= 1, "new best (65 kg > 62.5 kg) is marked");
+  const lastTxt = await vis("#last").innerText().catch(() => "");
+  ok(/Last/i.test(lastTxt) && /62\.5 kg × 8/.test(lastTxt) && /yesterday/.test(lastTxt), `last session stays visible after logging today ("${lastTxt.replace(/\n/g, " ")}")`);
+  const histTxt = await vis("#hist").innerText().catch(() => "");
+  ok(/History/.test(histTxt) && /Yesterday/.test(histTxt) && /2 sets · 1,100 kg/.test(histTxt) && /Best\s*65 kg × 8/i.test(histTxt), "history: past sessions with top set and volume, plus best");
   // nothing covered by the dock
   const cover = await page.evaluate(() => { const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll"); sc.scrollTop = 1e6; const last = scr.querySelector(".setlist .row:last-child").getBoundingClientRect(), dock = scr.querySelector(".dock").getBoundingClientRect(); return { last: last.bottom, dock: dock.top } });
   ok(cover.last <= cover.dock + 1, `last set (${Math.round(cover.last)}) sits above the dock (${Math.round(cover.dock)})`);
@@ -157,6 +176,38 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok((await st()).log[day(0)].find(e => e.ex === "Treadmill").sets[0].min === 20, "cardio saved as {min:20}");
   await vis(".back").click(); await page.waitForTimeout(400);
   await vis("#q").fill("");
+
+  // ---- v3: suggestion for a never-logged exercise that shares a muscle with logged ones
+  await vis("#q").fill("dumbbell bench press");
+  await vis('#res [data-ex="Dumbbell bench press"]').first().click(); await page.waitForTimeout(450);
+  ok(await vis("#last").count() === 0, "never-logged: no fake \"last\" line");
+  const sg = await page.evaluate(() => { const x = suggestFor(exOf("Dumbbell bench press")); return x && { kg: x.kg, reps: x.reps, from: x.from.name, top: +x.top.kg } });
+  const sgTxt = await vis("#sugg").innerText().catch(() => "");
+  ok(sg && sg.from === "Bench press" && sg.kg % 2.5 === 0 && sg.kg <= sg.top * 0.4 && sg.kg >= sg.top * 0.4 * 0.5 - 2.5, `suggestion is conservative: ${JSON.stringify(sg)} (≤ ${sg && sg.top * .4} kg per dumbbell)`);
+  ok(sg && new RegExp(`Suggested ~${sg.kg} kg × ${sg.reps}`).test(sgTxt) && /Estimate from your Bench press/.test(sgTxt), `suggestion explains its basis ("${sgTxt.replace(/\n/g, " ")}")`);
+  ok(await vis("#in-kg").inputValue() === "20", "suggestion is not silently prefilled (default stays until tapped)");
+  await vis("#sugg").click(); await page.waitForTimeout(150);
+  ok(sg && await vis("#in-kg").inputValue() === String(sg.kg) && await vis("#in-reps").inputValue() === String(sg.reps), "tap fills the suggested weight and reps");
+  await vis(".back").click(); await page.waitForTimeout(400);
+  await vis("#q").fill("leg curl");
+  await vis('#res [data-ex="Leg curl"]').first().click(); await page.waitForTimeout(450);
+  ok(await vis("#sugg").count() === 0 && /First time\. Start light and adjust\./.test(await vis("#first").innerText().catch(() => "")), "no related history → \"First time. Start light and adjust.\"");
+  await vis(".back").click(); await page.waitForTimeout(400);
+  await vis("#q").fill("");
+  // safety: every suggestion across the whole library stays inside the band of the lift it came from
+  const band = await page.evaluate(() => {
+    const save = S.log; S.log = { "2020-01-01": [] }; const bad = []; let n = 0;
+    const src = [["Bench press", 80, 8], ["Barbell row", 60, 8], ["Squat", 100, 5], ["Deadlift", 140, 5], ["Leg press", 200, 10], ["Bicep curl", 30, 10], ["Lateral raise", 10, 15], ["Overhead press", 45, 8], ["Dumbbell bench press", 30, 10], ["Leg extension", 50, 12]];
+    src.forEach(([name, kg, reps]) => {
+      S.log = { [dkey()]: [{ ex: name, sets: [{ kg, reps }] }] }; LAST = null;
+      const c = exOf(name);
+      CAT_ALL.forEach(t => { const x = suggestFor(t); if (!x) return; n++;
+        const conv = EQF[t.eq] / EQF[c.eq], hi = kg * conv / (pattern(c) === "legpress" && pattern(t) !== "legpress" ? 1.8 : 1);
+        if (x.kg % 2.5 || x.kg < 2.5 || x.kg > hi + 1e-9 || x.kg < hi * (pattern(t) === pattern(c) ? .5 : .25) - 2.5) bad.push(`${name} ${kg} → ${t.name} ${x.kg}`) });
+    });
+    S.log = save; LAST = null; return { n, bad };
+  });
+  ok(band.n > 200 && band.bad.length === 0, `${band.n} suggestions checked: all on 2.5 kg steps, never above the related lift (converted), never below half of it for the same movement (a quarter across movements, e.g. fly from bench) ${band.bad.slice(0, 3).join("; ")}`);
 
   // ---- rings on Today
   await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(1300);

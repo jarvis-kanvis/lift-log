@@ -224,3 +224,29 @@ body.notabs .tabbar{transform:translateY(100%)}
 .sentinel{height:1px}
 .hap{position:fixed;left:-200px;top:0;opacity:0;pointer-events:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- v3: last weight, history, suggestions ---------- */
+.lw{display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;margin-left:4px;white-space:nowrap;flex:none}
+.lw b{font-size:15px;font-weight:600;color:var(--text)}
+.lw small{font-size:12px;color:var(--mute);margin-top:1px}
+.lastcard{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;background:var(--s1);border-radius:14px;padding:12px 14px;margin:14px 0 0}
+.lastcard .lbl,.best .lbl{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--lime)}
+.lastcard b{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.lastcard .ago{color:var(--mute);font-size:15px}
+.suggest{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--s1);border:1.5px dashed rgba(180,255,58,.45);border-radius:14px;padding:12px 12px 12px 14px;margin:14px 0 0;min-height:60px;transition:border-color .2s}
+.suggest:active{background:var(--s2)}
+.suggest .main{flex:1;min-width:0}
+.suggest .t{font-size:18px;font-weight:700}
+.suggest .t small{font-size:13px;color:var(--mute);font-weight:500}
+.suggest .why{font-size:14px;color:var(--mute);margin-top:3px;line-height:1.3}
+.suggest .use{flex:none;background:var(--lime);color:#0a0a0a;font-weight:700;font-size:15px;border-radius:999px;padding:0 16px;height:36px;display:flex;align-items:center}
+.suggest.used{border-style:solid;border-color:var(--line)}
+.suggest.used .use{background:var(--s3);color:var(--text)}
+.histtop{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:8px}
+.best{display:flex;flex-direction:column;gap:2px}
+.best b{font-size:20px;font-weight:700}
+.best .mute{font-size:14px}
+.trend{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:12px}
+.histlist .hrow{min-height:52px;padding-left:14px;--indent:14px}
+.histlist .hrow:active{background:none}
+.histlist .rt{color:var(--text);font-weight:600}

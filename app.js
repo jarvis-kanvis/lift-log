@@ -1,5 +1,5 @@
 "use strict";
-/* Lift Log v2 — single-page PWA. Data lives in localStorage "liftlog.v1" (shape kept from v1). */
+/* Lift Log v3 — single-page PWA. Data lives in localStorage "liftlog.v1" (shape kept from v1). */
 
 // ---------------------------------------------------------------- data model
 const MUSCLES = {
@@ -36,11 +36,11 @@ function migrate(d) {
   d.v = 2;
   return d;
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { toast("Couldn't save: storage is full") } dirty() }
+function save() { LAST = null; try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { toast("Couldn't save: storage is full") } dirty() }
 function saveUI() { try { localStorage.setItem(UIKEY, JSON.stringify(UI)) } catch (e) { } }
 
 let CAT = [], BYNAME = new Map(), HOW = null;
-function exRec(r) { return { id: r[0], name: r[1], kind: r[2], eq: r[3], m: r[4], sec: r[5], lvl: r[6], pop: !!(r[7] & 1), img: !!(r[7] & 2), alt: r[8] } }
+function exRec(r) { return { id: r[0], name: r[1], kind: r[2], eq: r[3], m: r[4], sec: r[5], lvl: r[6], pop: !!(r[7] & 1), img: !!(r[7] & 2), iso: !!(r[7] & 4), alt: r[8] } }
 function rebuildIndex() {
   BYNAME = new Map();
   CAT.forEach(e => BYNAME.set(e.name, e));
@@ -55,6 +55,7 @@ function renameOld() { // v2.0 saved database names as-is ("Bent Over Two-Arm Lo
   Object.values(S.log).forEach(ents => ents.forEach(en => { if (!BYNAME.has(en.ex) && alias.has(en.ex)) { en.ex = alias.get(en.ex); n++ } }));
   S.fav = S.fav.map(f => !BYNAME.has(f) && alias.has(f) ? (n++, alias.get(f)) : f);
   if (n) try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { }
+  LAST = null;
 }
 function exOf(name) {
   return BYNAME.get(name) || { id: "", name, kind: "w", eq: "other", m: [], sec: [], unknown: true };
@@ -98,6 +99,77 @@ function bestKg(name, exceptToday) {
 function recentNames(limit) {
   const seen = []; Object.keys(S.log).sort().reverse().forEach(k => (S.log[k] || []).slice().reverse().forEach(en => { if (en.sets.length && !seen.includes(en.ex)) seen.push(en.ex) }));
   return seen.slice(0, limit);
+}
+
+// ---------------------------------------------------------------- last weight, history & suggestions (v3)
+let LAST = null; // name -> {k, en}: the newest day with sets for each exercise (rebuilt after every save)
+function lastIdx() {
+  if (LAST) return LAST;
+  LAST = new Map();
+  Object.keys(S.log).sort().forEach(k => (S.log[k] || []).forEach(en => { if (en && en.sets && en.sets.length) LAST.set(en.ex, { k, en }) }));
+  return LAST;
+}
+function topSet(sets, timed) { // heaviest set (ties: more reps); timed: total minutes
+  if (timed) return { min: sets.reduce((a, x) => a + (+x.min || 0), 0) };
+  return sets.reduce((b, x) => (+x.kg || 0) > (+b.kg || 0) || ((+x.kg || 0) === (+b.kg || 0) && (+x.reps || 0) > (+b.reps || 0)) ? x : b, sets[0]);
+}
+const setText = (x, timed) => timed ? fmt(x.min) + " min" : +x.kg ? `${fmt(x.kg)} kg × ${fmt(x.reps)}` : `${fmt(x.reps)} reps`;
+const volume = (sets, timed) => timed ? fmt(sets.reduce((a, x) => a + (+x.min || 0), 0)) + " min"
+  : sets.some(x => +x.kg) ? Math.round(sets.reduce((a, x) => a + (+x.kg || 0) * (+x.reps || 0), 0)).toLocaleString("en") + " kg" : sets.reduce((a, x) => a + (+x.reps || 0), 0) + " reps";
+function agoShort(k) { const n = daysAgo(k); return n <= 0 ? "today" : n < 14 ? n + "d" : n < 60 ? Math.round(n / 7) + "w" : Math.round(n / 30) + "mo" }
+function agoLong(k) { const n = daysAgo(k); return n <= 0 ? "today" : n === 1 ? "yesterday" : n < 14 ? n + " days ago" : n < 60 ? Math.round(n / 7) + " weeks ago" : Math.round(n / 30) + " months ago" }
+function hintHTML(e) { // trailing "60 kg · 2d" on list rows; nothing for never-logged exercises
+  const L = lastIdx().get(e.name); if (!L) return "";
+  const timed = isTimed(e), t = topSet(L.en.sets, timed);
+  const v = timed ? fmt(t.min) + " min" : +t.kg ? fmt(t.kg) + " kg" : fmt(t.reps) + " reps";
+  return `<span class="lw num" aria-label="Last: ${esc(v)}, ${esc(agoLong(L.k))}"><b>${esc(v)}</b><small>${agoShort(L.k)}</small></span>`;
+}
+function sparkSVG(vals) { // tiny trend line of top-set weight, oldest → newest
+  const w = 120, h = 34, p = 4, lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const pts = vals.map((v, i) => [p + i * (w - 2 * p) / (vals.length - 1), h - p - (hi === lo ? (h - 2 * p) / 2 : (v - lo) / span * (h - 2 * p))]);
+  const d = pts.map((x, i) => (i ? "L" : "M") + x[0].toFixed(1) + " " + x[1].toFixed(1)).join("");
+  const l = pts[pts.length - 1];
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--lime)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${l[0].toFixed(1)}" cy="${l[1].toFixed(1)}" r="3" fill="var(--lime)"/></svg>`;
+}
+
+// Starting-weight suggestion for an exercise with no history of its own, from the user's own related lifts.
+// Conservative by design: the working weight of the related lift is converted (equipment, one-joint vs compound),
+// discounted for every way the lifts differ, kept inside a band of that lift, and rounded DOWN to 2.5 kg.
+const EQF = { barbell: 1, "ez bar": .85, machine: 1, cable: .75, dumbbell: .4, kettlebell: .35 }; // load vs a barbell; dumbbells per hand
+const PAT = [["legpress", /leg press|sled/], ["fly", /\bfly|flye|crossover|pec deck|butterfly/], ["raise", /raise/], ["pulldown", /pulldown|pull-down|pull down/],
+  ["row", /\brows?\b/], ["curl", /curl/], ["ext", /extension|pushdown|push-down|kickback|skull|crusher/], ["press", /press|push-up|dip/], ["squat", /squat/],
+  ["lunge", /lunge|split|step-up|step up/], ["hinge", /deadlift|good morning|\brdl\b|hip thrust|bridge/], ["shrug", /shrug/]];
+const FAM = [["Upper chest", "Mid chest", "Lower chest"], ["Lats", "Upper back"], ["Front delts", "Side delts", "Rear delts"], ["Quads", "Glutes"], ["Hamstrings", "Glutes"], ["Biceps", "Forearms"]];
+function pattern(e) { const n = (e.name + " " + (e.alt || "")).toLowerCase(); const p = PAT.find(x => x[1].test(n)); return p ? p[0] : "" }
+const mechF = e => (e.iso ? .5 : 1) * (pattern(e) === "legpress" ? 1.8 : 1); // one-joint lifts move ~half; leg press ~1.8× a squat
+const canSuggest = e => e.kind === "w" && EQF[e.eq] != null && e.m.length > 0;
+function related(t, c) { // 0 = not related enough to guess from
+  const tp = t.m[0], cp = c.m[0], same = pattern(t) && pattern(t) === pattern(c);
+  let s = tp === cp ? 3 : (c.m.includes(tp) || t.m.includes(cp) || FAM.some(f => f.includes(tp) && f.includes(cp))) && same ? 1.5 : 0;
+  if (!s) return 0;
+  return s + (same ? 2 : 0) + (t.eq === c.eq ? 1 : 0) + (t.iso === c.iso ? .5 : 0);
+}
+function suggestFor(e) {
+  if (!canSuggest(e) || lastIdx().has(e.name)) return null;
+  let best = null;
+  lastIdx().forEach((L, name) => {
+    const c = exOf(name); if (c.name === e.name || !canSuggest(c)) return;
+    const top = topSet(L.en.sets, false); if (!(+top.kg > 0) || !(+top.reps > 0)) return;
+    const sc = related(e, c); if (!sc) return;
+    const rank = sc - daysAgo(L.k) / 365; // prefer the closest lift, then the most recent
+    if (!best || rank > best.rank) best = { rank, c, top, k: L.k };
+  });
+  if (!best) return null;
+  const { c, top } = best, reps = e.iso ? 12 : 10;
+  const same = pattern(e) && pattern(e) === pattern(c);
+  // equipment conversion, then one-joint/compound — only ever scaled down for that (the database's labels are rough within a movement)
+  const conv = EQF[e.eq] / EQF[c.eq] * (same ? 1 : Math.min(1, mechF(e) / mechF(c)));
+  let unsure = .9; if (e.m[0] !== c.m[0]) unsure *= .85; if (!same) unsure *= .85; if (e.eq !== c.eq) unsure *= .9;
+  const r = Math.min(15, +top.reps), e1 = +top.kg * (1 + r / 30), atReps = e1 / (1 + reps / 30); // Epley, normalised to the target reps
+  const hi = +top.kg * conv, lo = hi * .5;                                    // never above what you moved, never a scary drop
+  const kg = Math.floor(Math.max(lo, Math.min(hi, atReps * conv * unsure)) / 2.5) * 2.5;
+  if (kg < 2.5) return null;
+  return { kg, reps, from: c, top, k: best.k, each: e.eq === "dumbbell" || e.eq === "kettlebell" };
 }
 
 // ---------------------------------------------------------------- icons
@@ -261,7 +333,8 @@ function toast(msg, action) {
 }
 
 // ---------------------------------------------------------------- shared bits
-function exRow(e, extra = "", metaOverride) {
+function exRow(e, extra = "", metaOverride, noHint) {
+  if (!extra && !metaOverride && !noHint) extra = hintHTML(e);
   const fav = S.fav.includes(e.name);
   const meta = metaOverride || (e.kind === "c" ? "Cardio" : e.kind === "s" ? "Stretch · " + (e.m.join(", ") || "Mobility") : [e.m.slice(0, 2).join(", "), EQUIP_LABEL[e.eq]].filter(Boolean).join(" · "));
   return `<button class="row" data-ex="${esc(e.name)}">${thumbHTML(e)}<div class="main"><div class="nm">${esc(e.name)}${fav ? '<span class="star" aria-label="Favourite">★</span>' : ""}</div><div class="meta">${esc(meta)}</div></div>${extra}${I.chev}</button>`;
@@ -435,8 +508,9 @@ function renderLogger(s, e) {
     const hero = e.img && e.id ? `<div class="hero-img" id="hero"><img class="a" src="thumbs/${encodeURIComponent(e.id)}.jpg" alt="${esc(e.name)} start position"><img class="b" crossorigin="anonymous" alt="" loading="lazy"></div>` : `<div class="hero-img none">${e.kind === "c" ? I.heart : I.dumb}</div>`;
     s.body.innerHTML = `<div class="lhead">${hero}<div class="lt"><h1>${esc(e.name)}</h1>
       <div class="musc">${e.kind === "c" ? "<b>Cardio</b> · counts toward the blue ring" : e.m.length ? `<b>${esc(e.m.join(", "))}</b>${e.sec && e.sec.length ? " · also " + esc(e.sec.slice(0, 3).join(", ")) : ""}` : "Custom exercise"}${e.eq && EQUIP_LABEL[e.eq] && e.kind !== "c" ? " · " + EQUIP_LABEL[e.eq] : ""}</div></div><button class="fav" id="fav" aria-label="Favourite"></button></div>
+      <div id="lastslot"></div>
       ${e.id ? `<details class="how" id="how"><summary>How to do it <svg viewBox="0 0 8 14"><path d="M1 1l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary><ol id="howl"><li class="mute">Loading…</li></ol><div class="src">From free-exercise-db (public domain)</div></details>` : ""}
-      <div id="sets"></div>`;
+      <div id="sets"></div><div id="hist"></div>`;
     s.dock.innerHTML = '<div id="restslot"></div><div id="steps"></div><button class="btn num" id="logbtn"></button>';
     s.dock.querySelector("#logbtn").onclick = () => logSet(s, e);
     // hero: crossfade start/end frames from the CDN (thumb shows instantly)
@@ -461,11 +535,41 @@ function renderLogger(s, e) {
     let prTag = ""; if (!timed && +x.kg > best && +x.kg > maxKg && best > 0) prTag = '<span class="pr">Best</span>'; if (!timed) maxKg = Math.max(maxKg, +x.kg || 0);
     return `<button class="row ${i === newIdx ? "new" : ""}" data-i="${i}" aria-label="Set ${i + 1}. Tap for options"><span class="setno num">${i + 1}</span><div class="main setv num">${timed ? `${fmt(x.min)} <small>min</small>` : `${+x.kg ? fmt(x.kg) + " <small>kg</small> × " : ""}${fmt(x.reps)} <small>reps</small>`}${prTag}</div></button>`
   }).join("")}</div>`
-    : prevSess ? `<p class="lasttime">Last time (${relDay(prevSess.k)}): <b class="num">${prevSess.en.sets.map(x => timed ? fmt(x.min) + " min" : (+x.kg ? fmt(x.kg) + " kg × " : "") + fmt(x.reps)).join(", ")}</b></p>` : `<p class="lasttime">First time logging this. Set your numbers and tap Log.</p>`;
+    : "";
   setsEl.querySelectorAll("[data-i]").forEach(b => b.onclick = () => setMenu(e, +b.dataset.i));
+  renderLast(s, e, prevSess, sets.length); renderHist(s, e);
   if (newIdx != null) { const r = setsEl.querySelector(`[data-i="${newIdx}"]`); r && requestAnimationFrame(() => r.scrollIntoView({ block: "nearest", behavior: "smooth" })) }
   renderDock(s, e);
 }
+function renderLast(s, e, prev, nToday) { // always-visible "Last · 60 kg × 8 · 3 days ago", or a suggestion / first-time line
+  const el = s.body.querySelector("#lastslot"), timed = isTimed(e);
+  if (prev) {
+    const t = topSet(prev.en.sets, timed), n = prev.en.sets.length;
+    el.innerHTML = `<div class="lastcard" id="last"><span class="lbl">Last</span><b class="num">${esc(setText(t, timed))}</b><span class="ago num">${esc(agoLong(prev.k))}${timed ? "" : " · " + n + " set" + (n > 1 ? "s" : "")}</span></div>`;
+    return;
+  }
+  const sg = !nToday && suggestFor(e);
+  if (sg) {
+    el.innerHTML = `<button class="suggest" id="sugg" aria-label="Use suggested ${fmt(sg.kg)} kg for ${sg.reps} reps"><div class="main"><div class="t num">Suggested ~${fmt(sg.kg)} kg × ${sg.reps}${sg.each ? " <small>each</small>" : ""}</div><div class="why num">Estimate from your ${esc(sg.from.name)} ${esc(setText(sg.top, false))} (${esc(agoLong(sg.k))})</div></div><span class="use">Use</span></button>`;
+    el.querySelector("#sugg").onclick = () => {
+      s.vals.kg = sg.kg; s.vals.reps = sg.reps; renderSteppers(s, e); dockLabel(s, e); haptic(8);
+      const b = el.querySelector("#sugg"); b.classList.add("used"); b.querySelector(".use").textContent = "Filled";
+      toast(`Filled ${fmt(sg.kg)} kg × ${sg.reps}. Adjust if it feels off`);
+    };
+  } else if (!nToday) el.innerHTML = `<p class="lasttime" id="first">${e.kind === "w" && EQF[e.eq] != null ? "First time. Start light and adjust." : "First time logging this. Set your numbers and tap Log."}</p>`;
+  else el.innerHTML = "";
+}
+function renderHist(s, e) { // last 5 sessions before today, best ever, and a small trend line
+  const el = s.body.querySelector("#hist"), timed = isTimed(e), all = exHist(e.name), past = all.filter(x => x.k !== today());
+  if (!past.length) { el.innerHTML = ""; return }
+  let best = null; if (!timed) all.forEach(x => { const t = topSet(x.en.sets, false); if (+t.kg && (!best || +t.kg > +best.t.kg || (+t.kg === +best.t.kg && +t.reps > +best.t.reps))) best = { t, k: x.k } });
+  const trend = timed ? [] : past.slice(0, 10).map(x => +topSet(x.en.sets, false).kg || 0).reverse();
+  const spark = trend.length >= 2 && trend.some(Boolean) ? `<div class="trend">${sparkSVG(trend)}<span class="mute">Top set, last ${trend.length} sessions</span></div>` : "";
+  el.innerHTML = `<div class="sec">History<small class="num">${past.length} session${past.length > 1 ? "s" : ""}</small></div>
+    ${best || spark ? `<div class="card histtop">${best ? `<div class="best"><span class="lbl">Best</span><b class="num">${esc(setText(best.t, false))}</b><span class="mute num">${esc(dayLabel(best.k))}</span></div>` : ""}${spark}</div>` : ""}
+    <div class="list histlist">${past.slice(0, 5).map(x => { const t = topSet(x.en.sets, timed); return `<div class="row hrow"><div class="main"><div class="nm">${esc(dayLabel(x.k))}</div><div class="meta num">${x.en.sets.length} set${x.en.sets.length > 1 ? "s" : ""} · ${volume(x.en.sets, timed)}</div></div><span class="rt num">${esc(setText(t, timed))}</span></div>` }).join("")}</div>`;
+}
+const dayLabel = k => daysAgo(k) <= 0 ? "Today" : daysAgo(k) === 1 ? "Yesterday" : relDay(k);
 function relDay(k) { const n = daysAgo(k); return n === 1 ? "yesterday" : n < 7 ? kdate(k).toLocaleDateString(undefined, { weekday: "long" }) : kdate(k).toLocaleDateString(undefined, { day: "numeric", month: "short" }) }
 function renderSteppers(s, e) {
   const timed = isTimed(e), v = s.vals;
@@ -659,7 +763,7 @@ function DayScreen(k) {
       const st = dayStats(k), ents = (S.log[k] || []).filter(e => e.sets.length);
       s.body.innerHTML = `<h1 class="large">${esc(label)}</h1>
         <div class="card hero" style="margin-top:12px">${ringsSVG(st, 110)}<div class="legend"><div><div class="v num" style="color:var(--sets);font-size:22px">${st.sets}<small>/${S.goals.sets}</small></div><div class="l">Sets</div></div><div><div class="v num" style="color:var(--lime);font-size:22px">${st.groups}<small>/${S.goals.groups}</small></div><div class="l">Muscle groups</div></div><div><div class="v num" style="color:var(--cardio);font-size:22px">${st.cardio}<small>/${S.goals.cardio} min</small></div><div class="l">Cardio</div></div></div></div>
-        ${ents.length ? ents.map(en => { const e = exOf(en.ex); return `<div class="list" style="margin-top:12px">${exRow(e)}<div style="padding:2px 14px 12px 80px;font-size:15px" class="mute num">${en.sets.map((x, i) => isTimed(e) ? fmt(x.min) + " min" : (+x.kg ? fmt(x.kg) + " kg × " : "") + fmt(x.reps)).join("  ·  ")}</div></div>` }).join("") : `<div class="card empty"><b>Rest day</b><p>Nothing logged on this day.</p></div>`}`;
+        ${ents.length ? ents.map(en => { const e = exOf(en.ex); return `<div class="list" style="margin-top:12px">${exRow(e, "", "", true)}<div style="padding:2px 14px 12px 80px;font-size:15px" class="mute num">${en.sets.map((x, i) => isTimed(e) ? fmt(x.min) + " min" : (+x.kg ? fmt(x.kg) + " kg × " : "") + fmt(x.reps)).join("  ·  ")}</div></div>` }).join("") : `<div class="card empty"><b>Rest day</b><p>Nothing logged on this day.</p></div>`}`;
       bindExRows(s.body);
     }
   };

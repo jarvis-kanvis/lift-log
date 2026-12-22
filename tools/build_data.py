@@ -7,7 +7,7 @@ v1 names (tools/v1-map.json) are kept as the display names of their exercises so
 Catalogue row: [id, name, kind, equipment, muscles, secondary, level, flags, alt]
   kind: w = sets of reps x kg, c = cardio minutes, s = stretch minutes
   muscles: our muscle names that count as "trained"; secondary: helpers (shown, not counted)
-  flags: 1 = popular (v1 classic), 2 = has image
+  flags: 1 = popular (v1 classic), 2 = has image, 4 = isolation (one joint; used to scale weight suggestions)
   alt: the original database name when we show a shorter one
 """
 import json, os, re
@@ -102,6 +102,7 @@ for x in src:
         flags = 0
         alt = n if name != n else ""  # original name, so entries saved under it get renamed in the app
     if x["images"]: flags |= 2
+    if x.get("mechanic") == "isolation": flags |= 4
     eq = EQUIP.get(x["equipment"], x["equipment"])
     rows.append([i, name, kind, eq, ms, sec, x["level"][0], flags, alt])
     if x["instructions"]: how[i] = x["instructions"]
