@@ -51,8 +51,9 @@ function rebuildIndex() {
   CAT.forEach(e => BYNAME.set(e.name, e));
   S.custom.forEach(([n, ms]) => { if (!BYNAME.has(n)) BYNAME.set(n, { id: "", name: n, kind: (ms || []).includes("Cardio") ? "c" : "w", eq: "other", m: ms || [], sec: [], custom: true }) });
   CAT_ALL = [...BYNAME.values()];
-  CAT_ALL.forEach(e => e.q = (e.name + " " + (e.alt || "") + " " + e.m.join(" ") + " " + (GROUP_OF[e.m[0]] || "") + " " + (EQUIP_LABEL[e.eq] || "") + (e.kind === "s" ? " stretch" : "")).toLowerCase());
+  CAT_ALL.forEach(e => e.q = (e.name + " " + (e.alt || "") + " " + e.m.join(" ") + " " + (GROUP_OF[e.m[0]] || "") + " " + (EQUIP_LABEL[e.eq] || "") + (e.kind === "s" ? " stretch" : "") + " " + (ALSO[e.name] || "")).toLowerCase());
 }
+const ALSO = { "Cable crossover": "cable fly flye", "Machine bench press": "machine chest press" }; // common gym names the database doesn't use
 let CAT_ALL = [];
 function renameOld() { // v2.0 saved database names as-is ("Bent Over Two-Arm Long Bar Row"); v2.1 shows them in sentence case
   const alias = new Map(); CAT.forEach(e => { if (e.alt && !BYNAME.has(e.alt)) alias.set(e.alt, e.name) });
@@ -164,7 +165,7 @@ function related(t, c) { // 0 = not related enough to guess from
   if (!s) return 0;
   return s + (same ? 2 : 0) + (t.eq === c.eq ? 1 : 0) + (t.iso === c.iso ? .5 : 0);
 }
-function suggestFor(e) {
+function suggestFor(e, want) { // want: top of the routine's rep range, if there is one
   if (!canSuggest(e) || lastIdx().has(e.name)) return null;
   let best = null;
   lastIdx().forEach((L, name) => {
@@ -175,7 +176,7 @@ function suggestFor(e) {
     if (!best || rank > best.rank) best = { rank, c, top, k: L.k };
   });
   if (!best) return null;
-  const { c, top } = best, reps = e.iso ? 12 : 10;
+  const { c, top } = best, reps = want || (e.iso ? 12 : 10);
   const same = pattern(e) && pattern(e) === pattern(c);
   // equipment conversion, then one-joint/compound — only ever scaled down for that (the database's labels are rough within a movement)
   const conv = EQF[e.eq] / EQF[c.eq] * (same ? 1 : Math.min(1, mechF(e) / mechF(c)));
@@ -388,7 +389,7 @@ const TodayScreen = {
         <div class="btnrow"><button class="btn ghost" id="more">${I.plus.replace("<svg", '<svg width="18" height="18"')} Add exercise</button>${S.live ? "" : '<button class="btn ghost" id="saver">Save as routine</button>'}</div>`
         : S.live ? "" : `<div class="card empty"><b>Nothing logged yet today</b><p>${S.routines.length ? "Start a routine below, or pick an exercise and log a set." : "Pick an exercise and log a set. Your rings fill as you go."}</p><button class="btn${S.routines.length ? " ghost" : ""}" id="more">Log an exercise</button></div>`}
       <div class="sec">Routines<button class="link" id="rall">${S.routines.length ? "Edit" : "New"}</button></div>
-      <div class="list">${routineRows(S.routines.slice(0, 5))}${S.routines.length > 5 ? `<button class="row" id="rall2" style="--indent:14px"><div class="main"><div class="nm" style="color:var(--lime)">All ${S.routines.length} routines</div></div>${I.chev}</button>` : ""}${S.live ? "" : `<button class="row" id="wempty" style="--indent:14px"><div class="main"><div class="nm">Start empty workout</div><div class="meta">Add exercises as you go</div></div>${I.chev}</button>`}</div>
+      <div class="list">${routineRows(S.routines.slice(0, 5))}${S.routines.length > 5 ? `<button class="row" id="rall2" style="--indent:14px"><div class="main"><div class="nm" style="color:var(--lime)">All ${S.routines.length} routines</div></div>${I.chev}</button>` : ""}${PLANS.filter(p => !planDays(p).length && !(UI.plans || []).includes(p.id)).map(planRow).join("")}${S.live ? "" : `<button class="row" id="wempty" style="--indent:14px"><div class="main"><div class="nm">Start empty workout</div><div class="meta">Add exercises as you go</div></div>${I.chev}</button>`}</div>
       ${due.length ? `<div class="sec">Not trained in 7 days<small class="num">${due.length}</small></div><div class="chips" style="flex-wrap:wrap;padding:0;overflow:visible">${due.map(m => `<button class="chip" data-mus="${m}">${m}</button>`).join("")}</div>`
         : `<div class="card"><b>Every muscle trained this week 💪</b></div>`}`;
     s.body.querySelector("#goals").onclick = goalsSheet;
@@ -398,7 +399,7 @@ const TodayScreen = {
     if (q("#saver")) q("#saver").onclick = () => newRoutineSheet(itemsFromDay(today()), r => push(RoutineScreen(r.id)));
     if (q("#wempty")) q("#wempty").onclick = () => startWorkout(null);
     q("#rall").onclick = () => push(RoutinesScreen()); if (q("#rall2")) q("#rall2").onclick = () => push(RoutinesScreen());
-    bindRoutineRows(s.body);
+    bindRoutineRows(s.body); bindPlanRows(s.body);
     s.body.querySelectorAll("[data-day]").forEach(b => b.onclick = () => push(DayScreen(b.dataset.day)));
     s.body.querySelectorAll("[data-mus]").forEach(b => b.onclick = () => push(MuscleScreen(b.dataset.mus)));
     bindExRows(s.body); bindHint(s);
@@ -582,7 +583,8 @@ function renderLast(s, e, prev, nToday) { // always-visible "Last · 60 kg × 8 
     el.innerHTML = `<div class="lastcard" id="last"><span class="lbl">Last</span><b class="num">${esc(setText(t, timed))}</b><span class="ago num">${esc(agoLong(prev.k))}${timed ? "" : " · " + n + " set" + (n > 1 ? "s" : "")}</span></div>`;
     return;
   }
-  const sg = !nToday && suggestFor(e);
+  const lit = s.def.session && S.live && S.live.q[S.live.cur];
+  const sg = !nToday && suggestFor(e, lit && lit.ex === e.name && +lit.repsMax);
   if (sg) {
     el.innerHTML = `<button class="suggest" id="sugg" aria-label="Use suggested ${wt(sg.kg)} for ${sg.reps} reps"><div class="main"><div class="t num">Suggested ~${wt(sg.kg)} × ${sg.reps}${sg.each ? " <small>each</small>" : ""}</div><div class="why num">Estimate from your ${esc(sg.from.name)} ${esc(setText(sg.top, false))} (${esc(agoLong(sg.k))})</div></div><span class="use">Use</span></button>`;
     el.querySelector("#sugg").onclick = () => {
@@ -815,15 +817,17 @@ function DayScreen(k) {
 }
 
 // ---------------------------------------------------------------- Routines (v4)
-// S.routines = [{id, name, items:[{ex, sets?, reps?, kg?, ss?}]}]; ss = superset with the next item.
+// S.routines = [{id, name, items:[{ex, sets?, reps?, repsMax?, kg?, ss?}], plan?, day?}]; ss = superset with the next item.
+// repsMax makes the target a range (reps–repsMax). plan/day mark routines that came from a starter plan (PLANS).
 // S.live = {start, name, rid, q:[item…], cur, base:{ex: sets already logged today before this workout}} while a workout runs.
 // S.sessions = [{id, k, start, end, dur, name, rid, ex:[names], sets}] once finished. Sets themselves always go in S.log as before.
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const rById = id => S.routines.find(r => r.id === id);
+const repsText = it => it.reps ? it.reps + (+it.repsMax > +it.reps ? "–" + it.repsMax : "") : "";
 function targetText(it) {
   const e = exOf(it.ex);
   if (isTimed(e)) return it.min ? fmt(it.min) + " min" : "";
-  return [it.sets ? `${it.sets} × ${it.reps || "–"}` : it.reps ? `${it.reps} reps` : "", +it.kg ? wt(it.kg) : ""].filter(Boolean).join(" · ");
+  return [it.sets ? `${it.sets} × ${repsText(it) || "–"}` : it.reps ? `${repsText(it)} reps` : "", +it.kg ? wt(it.kg) : ""].filter(Boolean).join(" · ");
 }
 function ssGroup(q, i) { let a = i, b = i; while (a > 0 && q[a - 1].ss) a--; while (b < q.length - 1 && q[b].ss) b++; return [a, b] }
 function ssLabels(q) { // "A1", "A2" for supersets, "" otherwise
@@ -864,8 +868,9 @@ const RoutinesScreen = () => ({
     s.body.innerHTML = `<h1 class="large">Routines</h1>` + (rs.length
       ? `<div class="sub" style="margin-bottom:10px">Drag ≡ to reorder. Tap a routine to edit it.</div><div class="list" id="rlist">${routineRows(rs, { grip: true })}</div>`
       : `<div class="card empty"><b>No routines yet</b><p>Save the exercises you repeat, like “Push day”, and start them with one tap.</p><button class="btn" id="rnew">New routine</button></div>`)
-      + (todayItems.length ? `<button class="btn ghost" id="rtoday" style="margin-top:12px">Save today's workout as a routine</button>` : "");
-    bindRoutineRows(s.body);
+      + (todayItems.length ? `<button class="btn ghost" id="rtoday" style="margin-top:12px">Save today's workout as a routine</button>` : "")
+      + `<div class="sec">Starter plans</div><div class="list">${PLANS.map(planRow).join("")}</div>`;
+    bindRoutineRows(s.body); bindPlanRows(s.body);
     const n = s.body.querySelector("#rnew"); if (n) n.onclick = s.def.action.fn;
     const t = s.body.querySelector("#rtoday"); if (t) t.onclick = () => newRoutineSheet(itemsFromDay(today()), r => push(RoutineScreen(r.id)));
     const l = s.body.querySelector("#rlist"); if (l) sortable(l, ".rrow", (a, b) => { const [x] = S.routines.splice(a, 1); S.routines.splice(b, 0, x); save() });
@@ -878,15 +883,67 @@ function RoutineScreen(id) {
     render(s) {
       const r = rById(id); if (!r) { s.body.innerHTML = `<div class="card empty"><b>Routine deleted</b></div>`; s.dock.innerHTML = ""; return }
       s.nav.querySelector(".t").textContent = r.name;
-      const lab = ssLabels(r.items);
-      s.body.innerHTML = `<h1 class="large">${esc(r.name)}</h1><div class="sub">${esc(routineMeta(r))}</div>
+      const lab = ssLabels(r.items), plan = PLANS.find(p => p.id === r.plan);
+      s.body.innerHTML = `<h1 class="large">${esc(r.name)}</h1><div class="sub">${esc(routineMeta(r))}</div>${plan ? `<button class="link" id="pguide">${esc(plan.when)} · Plan guide ${I.chev}</button>` : ""}
         ${r.items.length ? `<div class="list" id="ilist" style="margin-top:14px">${r.items.map((it, i) => { const e = exOf(it.ex); return `<div class="row irow${lab[i] ? " ss" : ""}" data-i="${i}">${thumbHTML(e)}<button class="main" data-item="${i}"><div class="nm">${lab[i] ? `<span class="sstag">${lab[i]}</span>` : ""}${esc(it.ex)}</div><div class="meta num">${esc(targetText(it) || "Tap to set a target")}</div></button><span class="grip" aria-label="Drag to reorder">${I.grip}</span></div>` }).join("")}</div>` : `<div class="card empty" style="margin-top:14px"><b>No exercises yet</b><p>Add them in the order you do them.</p></div>`}
         <button class="btn ghost" id="iadd" style="margin-top:12px">${I.plus.replace("<svg", '<svg width="18" height="18"')} Add exercises</button>`;
+      if (plan) s.body.querySelector("#pguide").onclick = () => push(PlanScreen(plan));
       s.body.querySelector("#iadd").onclick = () => push(PickerScreen(id));
       s.body.querySelectorAll("[data-item]").forEach(b => b.onclick = () => itemSheet(r.items, +b.dataset.item, save));
       const l = s.body.querySelector("#ilist"); if (l) sortable(l, ".irow", (a, b) => { const [x] = r.items.splice(a, 1); r.items.splice(b, 0, x); save() });
       s.dock.innerHTML = `<button class="btn" id="rstart" ${r.items.length ? "" : "disabled"}>${I.play} Start routine</button>`;
       s.dock.querySelector("#rstart").onclick = () => startWorkout(id);
+    }
+  };
+}
+// ---------------------------------------------------------------- Starter plans
+// Ready-made sets of routines. Adding one appends ordinary routines tagged plan/day; only days not already there are added.
+const planEx = str => str.split("; ").map(x => { const [, ex, sets, lo, hi] = x.match(/^(.+) (\d+)x(\d+)-(\d+)$/); return { ex, sets: +sets, reps: +lo, repsMax: +hi } });
+const PLANS = [{
+  id: "greek-god-3-jan", name: "Greek God 3-Day (Jan)", when: "Mon / Wed / Fri",
+  days: [
+    { name: "Day 1 · Chest, Shoulders, Triceps", items: planEx("Incline dumbbell press 3x5-8; Machine bench press 3x6-10; Cable crossover 3x8-12; Overhead press 3x8-12; Lateral raise 4x10-15; Tricep pushdown 3x10-15; Triceps overhead extension with rope 3x10-15") },
+    { name: "Day 2 · Back, Rear Delts, Biceps", items: planEx("Barbell row 3x5-8; Lat pulldown 3x6-10; Seated cable row 3x8-12; Straight-arm pulldown 3x8-12; Rear delt fly 3x10-15; Preacher curl 3x10-15; Hammer curl 3x10-15") },
+    { name: "Day 3 · Legs, Abs", items: planEx("Squat 3x5-8; Romanian deadlift 3x6-10; Leg press 3x8-12; Leg extension 3x10-15; Leg curl 3x10-15; Calf raise 3x10-15; Cable crunch 3x10-15") }
+  ],
+  guide: [
+    ["Progress", "When every set hits the top of its rep range, add the smallest weight and start again at the bottom."],
+    ["Effort", "Stop 1–3 reps short of failure on big lifts, 0–1 on isolation."],
+    ["Rest", "2–3 min on compounds, 60–90 s on isolation."],
+    ["Lighter week", "Around week 6–7, if lifts stall."],
+    ["Cardio", "20 min easy incline walk after each session. On off days, walk 10–15 min after meals. Aim for about 10k steps a day."],
+    ["Food", "Protein about 1.6–2.2 g per kg of bodyweight a day. Weigh in weekly."]
+  ],
+  credit: "Adapted from a 3-day split by @carter_stockman, with coaching tweaks. General guidance, not medical advice."
+}];
+const planDays = p => p.days.map((d, i) => S.routines.find(r => r.plan === p.id && r.day === i + 1)).filter(Boolean);
+function addPlan(p) {
+  const add = p.days.map((d, i) => ({ id: uid(), name: d.name, plan: p.id, day: i + 1, items: d.items.map(it => ({ ...it })) }))
+    .filter(r => !S.routines.some(x => x.plan === p.id && x.day === r.day));
+  if (!add.length) { toast("Already in your routines"); return }
+  S.routines.push(...add);
+  UI.plans = [...new Set([...(UI.plans || []), p.id])]; saveUI(); // once added, Today stops offering it
+  haptic(15); save(); toast(`${add.length} routine${add.length > 1 ? "s" : ""} added`);
+}
+function planRow(p) {
+  const n = planDays(p).length, all = n === p.days.length;
+  return `<div class="row rrow"><button class="main rmain" data-plan="${p.id}"><div class="nm">${esc(p.name)}</div><div class="meta">${n && !all ? `${n} of ${p.days.length} days in your routines` : `${p.days.length} routines · ${esc(p.when)}`}</div></button>${all ? `<span class="padded">${I.check} Added</span>` : `<button class="startpill" data-addplan="${p.id}" aria-label="Add ${esc(p.name)}">${I.plus.replace("<svg", '<svg width="14" height="14"')}<span>Add</span></button>`}</div>`;
+}
+function bindPlanRows(el) {
+  const of = id => PLANS.find(p => p.id === id);
+  el.querySelectorAll("[data-plan]").forEach(b => b.onclick = () => push(PlanScreen(of(b.dataset.plan))));
+  el.querySelectorAll("[data-addplan]").forEach(b => b.onclick = () => addPlan(of(b.dataset.addplan)));
+}
+function PlanScreen(p) {
+  return {
+    title: p.name, short: "Plan", back: backLabel(), dock: true, render(s) {
+      const open = s.body.querySelector("#pinfo") ? s.body.querySelector("#pinfo").open : false, left = p.days.length - planDays(p).length;
+      s.body.innerHTML = `<h1 class="large">${esc(p.name)}</h1><div class="sub">${p.days.length} routines · ${esc(p.when)}</div>
+        <details class="how card pinfo" id="pinfo"${open ? " open" : ""}><summary>How to run this plan <svg viewBox="0 0 8 14"><path d="M1 1l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary><dl>${p.guide.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl></details>
+        ${p.days.map(d => `<div class="sec">${esc(d.name)}</div><div class="list">${d.items.map(it => `<div class="row">${thumbHTML(exOf(it.ex))}<div class="main"><div class="nm">${esc(it.ex)}</div><div class="meta num">${esc(targetText(it))}</div></div></div>`).join("")}</div>`).join("")}
+        <p class="foot">${esc(p.credit)}</p>`;
+      s.dock.innerHTML = left ? `<button class="btn" id="padd">${left === p.days.length ? "Add plan to my routines" : `Add the missing ${left === 1 ? "day" : left + " days"}`}</button>` : `<div class="padded big">${I.check} In your routines</div>`;
+      const b = s.dock.querySelector("#padd"); if (b) b.onclick = () => addPlan(p);
     }
   };
 }
@@ -898,7 +955,7 @@ function routineMenu(id) {
       const inp = sh2.querySelector("#rname"); const go = () => { r.name = inp.value.trim() || r.name; closeSheet(); save() };
       sh2.querySelector("#rsave").onclick = go; inp.onkeydown = ev => { if (ev.key === "Enter") go() };
     });
-    sh.querySelector("#rdup").onclick = () => { const c = JSON.parse(JSON.stringify(r)); c.id = uid(); c.name = r.name + " copy"; S.routines.splice(S.routines.indexOf(r) + 1, 0, c); closeSheet(); save(); pop(); push(RoutineScreen(c.id)); toast("Duplicated") };
+    sh.querySelector("#rdup").onclick = () => { const c = JSON.parse(JSON.stringify(r)); c.id = uid(); delete c.plan; delete c.day; c.name = r.name + " copy"; S.routines.splice(S.routines.indexOf(r) + 1, 0, c); closeSheet(); save(); pop(); push(RoutineScreen(c.id)); toast("Duplicated") };
     sh.querySelector("#rdel").onclick = () => {
       const i = S.routines.indexOf(r); S.routines.splice(i, 1); closeSheet(); pop(); save();
       toast(`“${r.name}” deleted`, ["Undo", () => { S.routines.splice(i, 0, r); save() }]);
@@ -907,16 +964,17 @@ function routineMenu(id) {
 }
 // one exercise in a routine (or in the live workout's queue): targets, superset, move, remove
 function itemSheet(items, i, done) {
-  const it = items[i], e = exOf(it.ex), timed = isTimed(e), t = Object.assign({}, it);
+  const it = items[i], e = exOf(it.ex), timed = isTimed(e), t = Object.assign({}, it), range = +it.repsMax > 0;
   const step = (k, label, unit, st) => `<div class="stp"><div class="lab">${label}</div><div class="ctl"><button class="pm" data-k="${k}" data-d="${-st}" aria-label="Less ${label}">${I.minus}</button><div style="flex:1;min-width:0"><input class="num" data-k="${k}" inputmode="decimal" value="${t[k] ? fmt(k === "kg" ? toU(t.kg) : t[k]) : ""}" placeholder="–" aria-label="${label}"><div class="unit">${unit}</div></div><button class="pm" data-k="${k}" data-d="${st}" aria-label="More ${label}">${I.plus}</button></div></div>`;
   const canSS = !timed && i < items.length - 1 && !isTimed(exOf(items[i + 1].ex));
   openSheet(`<h3>${esc(it.ex)}</h3><p class="sub" style="margin:-6px 4px 10px">Target (optional)</p>
-    ${timed ? `<div class="steppers one">${step("min", "Time", "minutes", 5)}</div>` : `<div class="steppers three">${step("sets", "Sets", "sets", 1)}${step("reps", "Reps", "reps", 1)}${step("kg", "Weight", unit(), wStep())}</div>`}
+    ${timed ? `<div class="steppers one">${step("min", "Time", "minutes", 5)}</div>` : range ? `<div class="steppers">${step("sets", "Sets", "sets", 1)}${step("kg", "Weight", unit(), wStep())}${step("reps", "Reps from", "reps", 1)}${step("repsMax", "Reps to", "reps", 1)}</div>`
+      : `<div class="steppers three">${step("sets", "Sets", "sets", 1)}${step("reps", "Reps", "reps", 1)}${step("kg", "Weight", unit(), wStep())}</div>`}
     <div class="list">${canSS ? `<button class="opt" id="iss">Superset with ${esc(items[i + 1].ex)}${it.ss ? I.check : ""}</button>` : ""}${i > 0 ? '<button class="opt" id="iup">Move up</button>' : ""}${i < items.length - 1 ? '<button class="opt" id="idn">Move down</button>' : ""}<button class="opt red" id="irm">Remove</button></div>
     <button class="btn" id="isave">Save</button>`, sh => {
     sh.querySelectorAll(".pm").forEach(b => b.onclick = () => { const k = b.dataset.k, cur = k === "kg" ? toU(t.kg) : +t[k] || 0, nv = Math.max(0, Math.round((cur + +b.dataset.d) * 100) / 100); t[k] = k === "kg" ? fromU(nv) : nv; const inp = sh.querySelector(`input[data-k=${k}]`); inp.value = nv ? fmt(nv) : ""; fitNum(inp); haptic(5) });
     sh.querySelectorAll("input").forEach(inp => { fitNum(inp); inp.onfocus = () => setTimeout(() => inp.select(), 0); inp.oninput = () => { const n = parseFloat(inp.value.replace(",", ".")); t[inp.dataset.k] = isNaN(n) ? 0 : Math.max(0, inp.dataset.k === "kg" ? fromU(n) : n); fitNum(inp) } });
-    const apply = () => ["sets", "reps", "kg", "min"].forEach(k => { if (+t[k]) it[k] = k === "kg" ? Math.round(+t[k] * 1e4) / 1e4 : k === "min" ? +t[k] : Math.round(+t[k]); else delete it[k] });
+    const apply = () => { ["sets", "reps", "repsMax", "kg", "min"].forEach(k => { if (+t[k]) it[k] = k === "kg" ? Math.round(+t[k] * 1e4) / 1e4 : k === "min" ? +t[k] : Math.round(+t[k]); else delete it[k] }); if (it.repsMax && !(it.repsMax > +it.reps)) delete it.repsMax };
     sh.querySelector("#isave").onclick = () => { apply(); closeSheet(); done() };
     const q = id => sh.querySelector(id);
     if (q("#iss")) q("#iss").onclick = () => { apply(); if (it.ss) delete it.ss; else it.ss = 1; closeSheet(); done(); toast(it.ss ? "Superset: you'll alternate these two" : "Superset removed") };
@@ -1012,7 +1070,7 @@ function renderWorkout(s) {
   }
   if (s.ex !== it.ex) { clearInterval(s.flipT); s.built = false; s.vals = null; s.wu = false; s.justLogged = null; s.ex = it.ex }
   const e = exOf(it.ex);
-  if (!s.vals) { s.vals = Object.assign({}, lastValues(e)); if (!isTimed(e)) { if (+it.reps) s.vals.reps = it.reps; if (+it.kg) s.vals.kg = it.kg } else if (+it.min) s.vals.min = it.min }
+  if (!s.vals) { s.vals = Object.assign({}, lastValues(e)); if (!isTimed(e)) { if (+it.reps) s.vals.reps = +it.repsMax && lastIdx().has(it.ex) ? Math.min(it.repsMax, Math.max(it.reps, +s.vals.reps || 0)) : it.reps; if (+it.kg) s.vals.kg = it.kg } else if (+it.min) s.vals.min = it.min }
   const fresh = !s.built;
   renderLogger(s, e);
   if (fresh) {
@@ -1028,7 +1086,7 @@ function renderWorkout(s) {
 }
 function workoutHead() {
   const L = S.live, lab = ssLabels(L.q);
-  return `<div class="wkhead"><b>${esc(L.name)}</b><span class="sub num">${L.q.length ? `Exercise ${L.cur + 1} of ${L.q.length}` : "Clock running"}</span></div>
+  return `<div class="wkhead"><b>${esc(L.name)}</b><span class="sub num">${L.q.length ? `Exercise ${L.cur + 1} of ${L.q.length}${targetText(L.q[L.cur]) ? " · " + esc(targetText(L.q[L.cur])) : ""}` : "Clock running"}</span></div>
     <div class="qstrip" id="qstrip">${L.q.map((it, i) => { const n = liveDone(it), d = itemDone(it); return `<button class="qchip${i === L.cur ? " on" : ""}${d ? " done" : ""}" data-q="${i}">${lab[i] ? `<b class="sstag">${lab[i]}</b>` : ""}<span class="qn">${esc(it.ex)}</span><span class="qc num">${d && i !== L.cur ? I.check : isTimed(exOf(it.ex)) ? (n ? "✓" : "") : `${n}${it.sets ? "/" + it.sets : ""}`}</span></button>` }).join("")}<button class="qchip add" id="qadd" aria-label="Add exercises">${I.plus}</button></div>`;
 }
 function bindWorkoutHead(s) {

@@ -361,3 +361,14 @@ svg.chart text{fill:var(--mute);font-size:10.5px;font-family:inherit;font-varian
 .pline{font-size:17px;margin:8px 4px 4px}
 .pline b{font-size:20px}
 .sheet .chips .chip{min-height:44px}
+
+/* ---------- starter plans ---------- */
+.padded{flex:none;display:flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;color:var(--mute);font-size:15px;font-weight:600}
+.padded .ck{width:16px;height:16px;margin:0;color:var(--lime)}
+.padded.big{justify-content:center;min-height:54px;font-size:17px}
+.pinfo{padding:4px 16px;margin:14px 0 0}
+.pinfo dl{margin:0 0 12px;font-size:15px;line-height:1.4}
+.pinfo dt{font-weight:600;margin-top:10px}
+.pinfo dd{margin:2px 0 0;color:var(--mute)}
+#pguide{font-size:15px;padding:0}
+#pguide .chev{width:7px;height:12px;margin-left:6px;color:inherit}

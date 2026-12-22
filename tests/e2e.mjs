@@ -1,4 +1,4 @@
-// End-to-end tests for Lift Log. Usage: node tests/e2e.mjs webkit|msedge
+// End-to-end tests for Lift Log. Usage: node tests/e2e.mjs webkit|msedge|msedge-mobile|msedge-desktop
 // webkit = Playwright WebKit with the iPhone 15 profile; msedge = Microsoft Edge (Pixel 7 profile, then desktop).
 import { webkit, chromium, devices } from "playwright";
 import http from "node:http";
@@ -271,7 +271,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await page.click(".toast button"); await page.waitForTimeout(200);
   ok((await st()).routines.length === 2, "undo delete");
   await vis(".back").click(); await page.waitForTimeout(450);
-  ok(await vis(".rrow").count() === 2 && await vis("#rall").innerText() === "Edit", "back on Today: both routines listed");
+  ok(await vis(".rrow[data-rid]").count() === 2 && await vis("#rall").innerText() === "Edit", "back on Today: both routines listed");
   await vis(".rrow").nth(1).locator(".rmain").click(); await page.waitForTimeout(450);
   await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#rdel"); await page.waitForTimeout(600);
 
@@ -426,6 +426,70 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await vis("#unitb").click(); await page.waitForTimeout(350); await page.click('.sheet [data-u="kg"]'); await page.waitForTimeout(400);
   ok((await st()).unit === "kg" && Math.abs((await st()).log[day(0)].find(e => e.ex === "Bench press").sets.slice(-1)[0].kg - 61.2349) < 1e-3, "back to kg: stored value unchanged");
 
+  // ---- v4.3: starter plan "Greek God 3-Day (Jan)"
+  const PLAN = [
+    ["Day 1 · Chest, Shoulders, Triceps", "Incline dumbbell press 3 × 5–8|Machine bench press 3 × 6–10|Cable crossover 3 × 8–12|Overhead press 3 × 8–12|Lateral raise 4 × 10–15|Tricep pushdown 3 × 10–15|Triceps overhead extension with rope 3 × 10–15"],
+    ["Day 2 · Back, Rear Delts, Biceps", "Barbell row 3 × 5–8|Lat pulldown 3 × 6–10|Seated cable row 3 × 8–12|Straight-arm pulldown 3 × 8–12|Rear delt fly 3 × 10–15|Preacher curl 3 × 10–15|Hammer curl 3 × 10–15"],
+    ["Day 3 · Legs, Abs", "Squat 3 × 5–8|Romanian deadlift 3 × 6–10|Leg press 3 × 8–12|Leg extension 3 × 10–15|Leg curl 3 × 10–15|Calf raise 3 × 10–15|Cable crunch 3 × 10–15"]];
+  const before = await st(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const kept = x => ["log", "custom", "fav", "goals", "sessions"].every(k => same(x[k], before[k])) && same(x.routines.slice(0, before.routines.length), before.routines);
+  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
+  ok(await vis("[data-addplan]").count() === 1, "Today offers the starter plan");
+  await vis("[data-plan]").click(); await page.waitForTimeout(450);
+  ok(await vis("#pinfo").evaluate(d => !d.open), "plan guide starts collapsed");
+  await vis("#pinfo summary").click(); await page.waitForTimeout(150);
+  const guide = await vis(".body").innerText();
+  ok([/smallest weight/, /1–3 reps short/, /2–3 min/, /week 6–7/, /10k steps/, /1\.6–2\.2 g/, /@carter_stockman, with coaching tweaks/, /not medical advice/].every(r => r.test(guide)), "plan guide: progression, effort, rest, lighter week, cardio, protein, credit");
+  sm = await small(); ok(!sm.length, "plan screen: every button ≥ 44 pt " + JSON.stringify(sm));
+  await vis(".back").click(); await page.waitForTimeout(450);
+  await vis("[data-addplan]").click(); await page.waitForTimeout(400);
+  s = await st();
+  const planR = s.routines.filter(r => r.plan);
+  ok(s.routines.length === before.routines.length + 3 && planR.length === 3, "one tap adds 3 routines");
+  ok(kept(s), "log, sessions, favourites, custom exercises and existing routines untouched");
+  ok(PLAN.every(([n, x], i) => planR[i].name === n && planR[i].items.map(it => `${it.ex} ${it.sets} × ${it.reps}–${it.repsMax}`).join("|") === x), "each day has the right exercises, order, sets and rep ranges");
+  const known = await page.evaluate(() => PLANS[0].days.flatMap(d => d.items).filter(it => { const e = exOf(it.ex); return e.unknown || e.kind !== "w" || !e.m.length || !canSuggest(e) || !e.img }).map(it => it.ex));
+  ok(!known.length, "all 21 exercises are in the library with muscles, equipment and a thumbnail " + JSON.stringify(known));
+  ok(await vis("[data-addplan]").count() === 0, "Today stops offering the plan once added");
+  // adding again changes nothing
+  await vis("#rall").click(); await page.waitForTimeout(450);
+  ok(await vis("[data-addplan]").count() === 0 && /Added/.test(await vis(".padded").innerText()), "Routines shows the plan as added");
+  await page.evaluate(() => { addPlan(PLANS[0]); addPlan(PLANS[0]) }); await page.waitForTimeout(200);
+  ok(same((await st()).routines, s.routines), "adding again doesn't duplicate");
+  // the routine screen, editing a range
+  await vis(`[data-open="${planR[0].id}"]`).click(); await page.waitForTimeout(450);
+  ok(/4 × 10–15/.test(await vis('[data-item="4"]').innerText()) && await vis("#pguide").count() === 1, "Day 1 shows rep ranges and links to the guide");
+  await vis('[data-item="0"]').click(); await page.waitForTimeout(350);
+  ok(await page.locator('.sheet input[data-k="repsMax"]').inputValue() === "8", "target sheet edits both ends of the range");
+  await page.click('.sheet .pm[data-k="repsMax"][data-d="1"]'); await page.click("#isave"); await page.waitForTimeout(350);
+  ok(/3 × 5–9/.test(await vis('[data-item="0"]').innerText()), "range edited");
+  await vis('[data-item="0"]').click(); await page.waitForTimeout(350); await page.fill('.sheet input[data-k="repsMax"]', "8"); await page.click("#isave"); await page.waitForTimeout(350);
+  // live workout
+  const nOf = (x, ex) => ((x.log[day(0)] || []).find(e => e.ex === ex) || { sets: [] }).sets.length, n0 = nOf(before, "Incline dumbbell press");
+  await vis("#rstart").click(); await page.waitForTimeout(700);
+  ok(/Exercise 1 of 7 · 3 × 5–8/.test(await vis(".wkhead").innerText()), "live workout shows the target range");
+  const reps0 = +await vis("#in-reps").inputValue(); ok(reps0 >= 5 && reps0 <= 8, `reps prefilled inside the range (${reps0})`);
+  if (await vis("#sugg").count()) ok(/× 8\b/.test(await vis("#sugg .t").innerText()), "suggested weight is for the range, not a generic 10 reps");
+  await vis("#in-kg").fill("22.5"); await vis("#logbtn").click(); await page.waitForTimeout(400);
+  s = await st();
+  ok(nOf(s, "Incline dumbbell press") === n0 + 1 && s.live.name === PLAN[0][0], "a set logged in Day 1 is saved");
+  await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#wfin"); await page.waitForTimeout(1100);
+  ok((await st()).sessions.slice(-1)[0].name === PLAN[0][0], "Day 1 saved as a session");
+  // search and Body
+  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(400);
+  for (const [q, ex] of [["overhead tricep extension", "Triceps overhead extension with rope"], ["hammer curl", "Hammer curl"], ["standing calf raise", "Calf raise"], ["cable crunch", "Cable crunch"], ["straight-arm pulldown", "Straight-arm pulldown"], ["cable fly", "Cable crossover"], ["machine chest press", "Machine bench press"], ["barbell squat", "Squat"]]) {
+    await vis("#q").fill(q); await page.waitForTimeout(120);
+    ok(await vis(`#res [data-ex="${ex}"]`).count() === 1, `search “${q}” finds ${ex}`);
+  }
+  await vis("#q").fill("");
+  await page.click(".tabbar [data-t=body]"); await page.waitForTimeout(400);
+  ok(await vis('.list [data-mus="Upper chest"] .rt').innerText() === "Today", "Body: the logged set counts for upper chest today");
+  // deleting a day, then restoring just that one; a copy is an ordinary routine
+  await page.evaluate(id => { S.routines = S.routines.filter(r => r.id !== id); save() }, planR[1].id);
+  await page.evaluate(() => addPlan(PLANS[0]));
+  s = await st();
+  ok(s.routines.filter(r => r.plan).map(r => r.day).sort().join() === "1,2,3" && s.routines.some(r => r.id === planR[0].id), "a deleted day can be added back without touching the others");
+
   // ---- offline: service worker caches the shell
   if (launchOpts.sw !== false) {
     const swOk = await page.evaluate(async () => { if (!("serviceWorker" in navigator)) return "none"; const r = await navigator.serviceWorker.ready; return !!r.active });
@@ -435,6 +499,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
       await page.reload(); await page.waitForSelector(".tabbar", { timeout: 8000 }).catch(() => { });
       const off = await page.evaluate(() => ({ tabs: !!document.querySelector(".tabbar"), cat: typeof CAT_ALL !== "undefined" ? CAT_ALL.length : 0, controlled: !!navigator.serviceWorker.controller }));
       ok(off.tabs && off.cat >= 870 && off.controlled, `offline reload works (controlled=${off.controlled}, ${off.cat} exercises)`);
+      ok((await st()).routines.filter(r => r.plan).length === 3 && await vis("[data-start]").count() > 0, "plan routines still there offline");
       await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
       const thumbOk = await page.evaluate(() => { const i = document.querySelector('.stack.on img.th'); return new Promise(r => { if (i.complete) r(i.naturalWidth > 0); else { i.onload = () => r(true); i.onerror = () => r(false) } }) });
       ok(thumbOk, "thumbnail seen before shows offline");
@@ -449,8 +514,8 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
 try {
   if (engine === "webkit") await run(webkit, { ...devices["iPhone 15"] }, "WebKit · iPhone 15");
   else {
-    await run(chromium, { ...devices["Pixel 7"] }, "Microsoft Edge · Pixel 7 (mobile)", { channel: "msedge" });
-    await run(chromium, { viewport: { width: 1280, height: 860 } }, "Microsoft Edge · desktop 1280×860", { channel: "msedge" });
+    if (engine !== "msedge-desktop") await run(chromium, { ...devices["Pixel 7"] }, "Microsoft Edge · Pixel 7 (mobile)", { channel: "msedge" });
+    if (engine !== "msedge-mobile") await run(chromium, { viewport: { width: 1280, height: 860 } }, "Microsoft Edge · desktop 1280×860", { channel: "msedge" });
   }
 } catch (e) { fails++; console.log("  ✗ crashed: " + (e.stack || e)) }
 server.close();
