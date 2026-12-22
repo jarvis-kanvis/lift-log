@@ -1,5 +1,5 @@
 "use strict";
-/* Lift Log v3 — single-page PWA. Data lives in localStorage "liftlog.v1" (shape kept from v1). */
+/* Lift Log v4 — single-page PWA. Data lives in localStorage "liftlog.v1" (shape kept from v1; v4 adds routines, sessions, live). */
 
 // ---------------------------------------------------------------- data model
 const MUSCLES = {
@@ -33,7 +33,12 @@ function migrate(d) {
   if (!Array.isArray(d.custom)) d.custom = [];
   d.goals = Object.assign({ sets: 15, groups: 3, cardio: 20 }, d.goals || {});
   if (!Array.isArray(d.fav)) d.fav = [];
-  d.v = 2;
+  // v3 (Lift Log v4) is additive too: routines[], sessions[], live (the workout in progress) and an optional w:1 on warm-up sets
+  if (!Array.isArray(d.routines)) d.routines = [];
+  if (!Array.isArray(d.sessions)) d.sessions = [];
+  if (d.live && !(d.live.start && Array.isArray(d.live.q))) d.live = null;
+  if (!d.live) d.live = null;
+  d.v = 3;
   return d;
 }
 function save() { LAST = null; try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { toast("Couldn't save: storage is full") } dirty() }
@@ -76,7 +81,7 @@ function dayStats(k) {
   ents.forEach(en => {
     const e = exOf(en.ex); if (!en.sets.length) return; ex.add(en.ex);
     if (e.kind === "c" || (e.unknown && en.sets[0].min != null)) cardio += en.sets.reduce((a, s) => a + (+s.min || 0), 0);
-    else if (e.kind === "w") { sets += en.sets.length; e.m.forEach(m => GROUP_OF[m] && GROUP_OF[m] !== "Cardio" && groups.add(GROUP_OF[m])) }
+    else if (e.kind === "w") { sets += work(en.sets).length; e.m.forEach(m => GROUP_OF[m] && GROUP_OF[m] !== "Cardio" && groups.add(GROUP_OF[m])) }
   });
   return { sets, cardio, groups: groups.size, ex: ex.size, ents };
 }
@@ -84,7 +89,7 @@ function muscleState() { // muscle -> {last: dateKey|null, week: sets in last 7 
   const r = {}; ALL_MUSCLES.forEach(m => r[m] = { last: null, week: 0 });
   Object.keys(S.log).sort().forEach(k => S.log[k].forEach(en => {
     const e = exOf(en.ex); if (e.kind !== "w" || !en.sets.length) return;
-    e.m.forEach(m => { if (!r[m]) return; r[m].last = k; if (daysAgo(k) < 7) r[m].week += en.sets.length });
+    e.m.forEach(m => { if (!r[m]) return; r[m].last = k; if (daysAgo(k) < 7) r[m].week += work(en.sets).length });
   }));
   return r;
 }
@@ -93,7 +98,7 @@ function exHist(name) { // [{k, sets}] newest first
   return Object.keys(S.log).sort().reverse().map(k => ({ k, en: (S.log[k] || []).find(e => e.ex === name) })).filter(x => x.en && x.en.sets.length);
 }
 function bestKg(name, exceptToday) {
-  let b = 0; Object.keys(S.log).forEach(k => { if (exceptToday && k === today()) return; (S.log[k] || []).forEach(en => { if (en.ex === name) en.sets.forEach(s => b = Math.max(b, +s.kg || 0)) }) });
+  let b = 0; Object.keys(S.log).forEach(k => { if (exceptToday && k === today()) return; (S.log[k] || []).forEach(en => { if (en.ex === name) en.sets.forEach(s => { if (!s.w) b = Math.max(b, +s.kg || 0) }) }) });
   return b;
 }
 function recentNames(limit) {
@@ -109,12 +114,14 @@ function lastIdx() {
   Object.keys(S.log).sort().forEach(k => (S.log[k] || []).forEach(en => { if (en && en.sets && en.sets.length) LAST.set(en.ex, { k, en }) }));
   return LAST;
 }
-function topSet(sets, timed) { // heaviest set (ties: more reps); timed: total minutes
+const work = sets => sets.filter(x => !x.w); // warm-up sets (w:1) never count toward bests, volume or the sets ring
+function topSet(sets, timed) { // heaviest working set (ties: more reps); timed: total minutes
+  if (!timed && sets.some(x => !x.w)) sets = work(sets);
   if (timed) return { min: sets.reduce((a, x) => a + (+x.min || 0), 0) };
   return sets.reduce((b, x) => (+x.kg || 0) > (+b.kg || 0) || ((+x.kg || 0) === (+b.kg || 0) && (+x.reps || 0) > (+b.reps || 0)) ? x : b, sets[0]);
 }
 const setText = (x, timed) => timed ? fmt(x.min) + " min" : +x.kg ? `${fmt(x.kg)} kg × ${fmt(x.reps)}` : `${fmt(x.reps)} reps`;
-const volume = (sets, timed) => timed ? fmt(sets.reduce((a, x) => a + (+x.min || 0), 0)) + " min"
+const volume = (sets, timed) => (sets = timed || !sets.some(x => !x.w) ? sets : work(sets), timed) ? fmt(sets.reduce((a, x) => a + (+x.min || 0), 0)) + " min"
   : sets.some(x => +x.kg) ? Math.round(sets.reduce((a, x) => a + (+x.kg || 0) * (+x.reps || 0), 0)).toLocaleString("en") + " kg" : sets.reduce((a, x) => a + (+x.reps || 0), 0) + " reps";
 function agoShort(k) { const n = daysAgo(k); return n <= 0 ? "today" : n < 14 ? n + "d" : n < 60 ? Math.round(n / 7) + "w" : Math.round(n / 30) + "mo" }
 function agoLong(k) { const n = daysAgo(k); return n <= 0 ? "today" : n === 1 ? "yesterday" : n < 14 ? n + " days ago" : n < 60 ? Math.round(n / 7) + " weeks ago" : Math.round(n / 30) + " months ago" }
@@ -190,6 +197,9 @@ const I = {
   tabToday: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="14" cy="14" r="11"/><circle cx="14" cy="14" r="6.5"/><circle cx="14" cy="14" r="2" fill="currentColor" stroke="none"/></svg>',
   tabLog: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7.5 8v12M20.5 8v12M4 11v6M24 11v6M7.5 14h13"/></svg>',
   tabBody: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="5" r="2.6"/><path d="M6 10.5l8 1 8-1M14 11.5v6.5M14 18l-4 7.5M14 18l4 7.5"/></svg>',
+  play: '<svg viewBox="0 0 20 20" width="14" height="14"><path d="M6.5 3.8v12.4L16.2 10z" fill="currentColor"/></svg>',
+  grip: '<svg viewBox="0 0 20 20" width="20" height="20"><path d="M4 6.5h12M4 10h12M4 13.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="7.5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="16.5" cy="12" r="1.5" fill="currentColor"/></svg>',
   tabHist: '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="4" y="6" width="20" height="18" rx="4"/><path d="M4 11.5h20M9.5 3.5v4M18.5 3.5v4"/></svg>'
 };
 const thumbHTML = (e, cls = "") => e.img && e.id
@@ -342,8 +352,8 @@ function exRow(e, extra = "", metaOverride, noHint) {
 function bindExRows(el, fromTab) { el.querySelectorAll("[data-ex]").forEach(b => b.onclick = () => openLogger(b.dataset.ex, fromTab)) }
 function setSummary(en, e) {
   if (isTimed(e)) return en.sets.reduce((a, s) => a + (+s.min || 0), 0) + " min";
-  const top = en.sets.reduce((b, s) => (+s.kg || 0) > (+b.kg || 0) ? s : b, en.sets[0]);
-  return `${en.sets.length} set${en.sets.length > 1 ? "s" : ""} · ${+top.kg ? fmt(top.kg) + " kg × " : ""}${top.reps} reps`;
+  const top = topSet(en.sets, false), n = work(en.sets).length || en.sets.length;
+  return `${n} set${n > 1 ? "s" : ""} · ${+top.kg ? fmt(top.kg) + " kg × " : ""}${top.reps} reps`;
 }
 function backLabel() { const s = topS(); return s.def.short || s.def.title || "Back" }
 
@@ -362,13 +372,22 @@ const TodayScreen = {
         <div><div class="v num" style="color:var(--lime)">${st.groups}<small>/${g.groups}</small></div><div class="l">Muscle groups</div></div>
         <div><div class="v num" style="color:var(--cardio)">${st.cardio}<small>/${g.cardio} min</small></div><div class="l">Cardio</div></div>
       </div></button><div class="week">${week}</div></div>
+      ${S.live ? `<button class="livebar" id="resume"><span class="pulse"></span><div class="main"><div class="nm">${esc(S.live.name)}</div><div class="meta">In progress · tap to resume</div></div><b class="clock num">${clockText(Date.now() - S.live.start)}</b>${I.chev}</button>` : ""}
       ${ents.length ? `<div class="sec">Today's workout<small class="num">${st.ex} exercise${st.ex > 1 ? "s" : ""}</small></div><div class="list">${ents.map(en => { const e = exOf(en.ex); return exRow(e, "", setSummary(en, e)) }).join("")}</div>
-        <button class="btn ghost" id="more" style="margin-top:12px">${I.plus.replace("<svg", '<svg width="18" height="18"')} Add exercise</button>`
-        : `<div class="card empty"><b>Nothing logged yet today</b><p>Pick an exercise and log a set. Your rings fill as you go.</p><button class="btn" id="more">Log an exercise</button></div>`}
+        <div class="btnrow"><button class="btn ghost" id="more">${I.plus.replace("<svg", '<svg width="18" height="18"')} Add exercise</button>${S.live ? "" : '<button class="btn ghost" id="saver">Save as routine</button>'}</div>`
+        : S.live ? "" : `<div class="card empty"><b>Nothing logged yet today</b><p>Start a routine below, or pick an exercise and log a set.</p><button class="btn" id="more">Log an exercise</button></div>`}
+      <div class="sec">Routines<button class="link" id="rall">${S.routines.length ? "Edit" : "New"}</button></div>
+      <div class="list">${routineRows(S.routines.slice(0, 5))}${S.routines.length > 5 ? `<button class="row" id="rall2" style="--indent:14px"><div class="main"><div class="nm" style="color:var(--lime)">All ${S.routines.length} routines</div></div>${I.chev}</button>` : ""}${S.live ? "" : `<button class="row" id="wempty" style="--indent:14px"><div class="main"><div class="nm">Start empty workout</div><div class="meta">Add exercises as you go</div></div>${I.chev}</button>`}</div>
       ${due.length ? `<div class="sec">Not trained in 7 days<small class="num">${due.length}</small></div><div class="chips" style="flex-wrap:wrap;padding:0;overflow:visible">${due.map(m => `<button class="chip" data-mus="${m}">${m}</button>`).join("")}</div>`
         : `<div class="card"><b>Every muscle trained this week 💪</b></div>`}`;
     s.body.querySelector("#goals").onclick = goalsSheet;
-    s.body.querySelector("#more").onclick = () => switchTab("log", { keep: true });
+    const more = s.body.querySelector("#more"); if (more) more.onclick = () => switchTab("log", { keep: true });
+    const q = id => s.body.querySelector(id);
+    if (q("#resume")) q("#resume").onclick = openWorkout;
+    if (q("#saver")) q("#saver").onclick = () => newRoutineSheet(itemsFromDay(today()), r => push(RoutineScreen(r.id)));
+    if (q("#wempty")) q("#wempty").onclick = () => startWorkout(null);
+    q("#rall").onclick = () => push(RoutinesScreen()); if (q("#rall2")) q("#rall2").onclick = () => push(RoutinesScreen());
+    bindRoutineRows(s.body);
     s.body.querySelectorAll("[data-day]").forEach(b => b.onclick = () => push(DayScreen(b.dataset.day)));
     s.body.querySelectorAll("[data-mus]").forEach(b => b.onclick = () => push(MuscleScreen(b.dataset.mus)));
     bindExRows(s.body); bindHint(s);
@@ -492,9 +511,9 @@ function openLogger(name, fromTab) {
 }
 function lastValues(e) {
   const todayEn = (S.log[today()] || []).find(x => x.ex === e.name);
-  if (todayEn && todayEn.sets.length) return todayEn.sets[todayEn.sets.length - 1];
+  if (todayEn && todayEn.sets.length) { const ws = work(todayEn.sets); const x = Object.assign({}, (ws.length ? ws : todayEn.sets).slice(-1)[0]); delete x.w; return x }
   const h = exHist(e.name).find(x => x.k !== today());
-  if (h) return h.en.sets[0];
+  if (h) { const x = Object.assign({}, work(h.en.sets)[0] || h.en.sets[0]); delete x.w; return x }
   return e.kind === "c" ? { min: 20 } : e.kind === "s" ? { min: 1 } : { reps: 10, kg: e.eq === "body" || e.eq === "none" ? 0 : 20 };
 }
 function renderLogger(s, e) {
@@ -530,10 +549,12 @@ function renderLogger(s, e) {
   // sets logged today
   const newIdx = s.justLogged; s.justLogged = null;
   const setsEl = s.body.querySelector("#sets");
-  let maxKg = 0;
-  setsEl.innerHTML = sets.length ? `<div class="sec">Today<small class="num">${timed ? sets.reduce((a, x) => a + (+x.min || 0), 0) + " min" : sets.length + " set" + (sets.length > 1 ? "s" : "")}</small></div><div class="list setlist">${sets.map((x, i) => {
-    let prTag = ""; if (!timed && +x.kg > best && +x.kg > maxKg && best > 0) prTag = '<span class="pr">Best</span>'; if (!timed) maxKg = Math.max(maxKg, +x.kg || 0);
-    return `<button class="row ${i === newIdx ? "new" : ""}" data-i="${i}" aria-label="Set ${i + 1}. Tap for options"><span class="setno num">${i + 1}</span><div class="main setv num">${timed ? `${fmt(x.min)} <small>min</small>` : `${+x.kg ? fmt(x.kg) + " <small>kg</small> × " : ""}${fmt(x.reps)} <small>reps</small>`}${prTag}</div></button>`
+  let maxKg = 0, wn = 0;
+  const nw = work(sets).length, nwu = sets.length - nw;
+  setsEl.innerHTML = sets.length ? `<div class="sec">Today<small class="num">${timed ? sets.reduce((a, x) => a + (+x.min || 0), 0) + " min" : nw + " set" + (nw === 1 ? "" : "s") + (nwu ? ` · ${nwu} warm-up` : "")}</small></div><div class="list setlist">${sets.map((x, i) => {
+    let prTag = ""; if (!timed && !x.w && +x.kg > best && +x.kg > maxKg && best > 0) prTag = '<span class="pr">Best</span>'; if (!timed && !x.w) maxKg = Math.max(maxKg, +x.kg || 0);
+    const no = x.w ? "W" : ++wn;
+    return `<button class="row ${i === newIdx ? "new" : ""}${x.w ? " wu" : ""}" data-i="${i}" aria-label="${x.w ? "Warm-up set" : "Set " + no}. Tap for options"><span class="setno num">${no}</span><div class="main setv num">${timed ? `${fmt(x.min)} <small>min</small>` : `${+x.kg ? fmt(x.kg) + " <small>kg</small> × " : ""}${fmt(x.reps)} <small>reps</small>`}${prTag}</div></button>`
   }).join("")}</div>`
     : "";
   setsEl.querySelectorAll("[data-i]").forEach(b => b.onclick = () => setMenu(e, +b.dataset.i));
@@ -597,11 +618,12 @@ function holdRepeat(b, fn) {
   b.addEventListener("contextmenu", ev => ev.preventDefault());
 }
 function dockLabel(s, e) {
-  const en = (S.log[today()] || []).find(x => x.ex === e.name), n = en ? en.sets.length : 0;
-  s.dock.querySelector("#logbtn").textContent = isTimed(e) ? `Log ${fmt(s.vals.min)} min` : `Log set ${n + 1}`;
+  const en = (S.log[today()] || []).find(x => x.ex === e.name), n = en ? work(en.sets).length : 0;
+  s.dock.querySelector("#logbtn").textContent = isTimed(e) ? `Log ${fmt(s.vals.min)} min` : s.wu ? "Log warm-up" : `Log set ${n + 1}`;
+  if (s.def.session) paintSessionDock(s, e);
 }
 function renderDock(s, e) {
-  const restOn = rest && rest.ex === e.name;
+  const restOn = rest && (rest.ex === e.name || s.def.session);
   s.dock.querySelector("#restslot").innerHTML = restOn ? restHTML() : "";
   if (restOn) bindRest(s);
   dockLabel(s, e);
@@ -613,26 +635,31 @@ function logSet(s, e) {
   const el = document.activeElement; if (el && el.blur) el.blur();
   const v = s.vals, timed = isTimed(e);
   const set = timed ? { min: +v.min || 0 } : { reps: Math.round(+v.reps || 0), kg: +v.kg || 0 };
+  if (!timed && s.wu) set.w = 1;
   if (timed ? !set.min : !set.reps) { toast(timed ? "Set the minutes first" : "Set the reps first"); return }
   const k = today(); S.log[k] = S.log[k] || [];
   let en = S.log[k].find(x => x.ex === e.name); if (!en) { en = { ex: e.name, sets: [], t: Date.now() }; S.log[k].push(en) }
-  const best = bestKg(e.name, true), prevMaxToday = Math.max(0, ...en.sets.map(x => +x.kg || 0));
+  const best = bestKg(e.name, true);
   en.sets.push(set); s.justLogged = en.sets.length - 1;
   haptic(15);
-  if (!timed && best > 0 && set.kg > best && set.kg > prevMaxToday) setTimeout(() => toast(`New best: ${fmt(set.kg)} kg`), 250);
-  if (!timed) startRest(e.name); else { rest = null; toast(`${fmt(set.min)} min logged`) }
+  const prevMaxWork = Math.max(0, ...en.sets.slice(0, -1).filter(x => !x.w).map(x => +x.kg || 0));
+  if (!timed && !set.w && best > 0 && set.kg > best && set.kg > prevMaxWork) setTimeout(() => toast(`New best: ${fmt(set.kg)} kg`), 250);
+  const restNow = s.def.session ? afterSessionSet(s, e, set) : true;
+  if (!timed) { if (restNow) startRest(e.name) } else { rest = null; toast(`${fmt(set.min)} min logged`) }
   save(); // re-renders logger (dirty → visible screen) and marks Today rings for animation
 }
 function setMenu(e, i) {
   const k = today(), en = (S.log[k] || []).find(x => x.ex === e.name); if (!en) return; const x = en.sets[i]; const timed = isTimed(e);
   const label = timed ? fmt(x.min) + " min" : (+x.kg ? fmt(x.kg) + " kg × " : "") + fmt(x.reps) + " reps";
-  openSheet(`<h3>Set ${i + 1} · ${esc(label)}</h3><div class="list"><button class="opt" id="useit">Use these numbers for the next set</button><button class="opt red" id="delit">Delete set ${i + 1}</button></div><button class="btn ghost" id="keep">Keep set</button>`, sh => {
+  const name = x.w ? "Warm-up" : "Set " + (work(en.sets.slice(0, i)).length + 1);
+  openSheet(`<h3>${name} · ${esc(label)}</h3><div class="list"><button class="opt" id="useit">Use these numbers for the next set</button>${timed ? "" : `<button class="opt" id="wuit">${x.w ? "Count as a working set" : "Mark as warm-up"}</button>`}<button class="opt red" id="delit">Delete ${name.toLowerCase()}</button></div><button class="btn ghost" id="keep">Keep set</button>`, sh => {
     sh.querySelector("#keep").onclick = closeSheet;
-    sh.querySelector("#useit").onclick = () => { const s = topS(); s.vals = Object.assign({}, x); renderSteppers(s, e); renderDock(s, e); closeSheet() };
+    sh.querySelector("#useit").onclick = () => { const s = topS(); s.vals = Object.assign({}, x); delete s.vals.w; renderSteppers(s, e); renderDock(s, e); closeSheet() };
+    const wb = sh.querySelector("#wuit"); if (wb) wb.onclick = () => { if (x.w) delete x.w; else x.w = 1; closeSheet(); save(); toast(x.w ? "Marked as warm-up" : "Counted as a working set") };
     sh.querySelector("#delit").onclick = () => {
       const removed = en.sets.splice(i, 1)[0]; const enIdx = S.log[k].indexOf(en); if (!en.sets.length) S.log[k].splice(enIdx, 1);
       closeSheet(); save();
-      toast(`Set ${i + 1} deleted`, ["Undo", () => { if (!S.log[k].includes(en)) S.log[k].splice(enIdx, 0, en); en.sets.splice(i, 0, removed); save() }]);
+      toast(`${name} deleted`, ["Undo", () => { if (!S.log[k].includes(en)) S.log[k].splice(enIdx, 0, en); en.sets.splice(i, 0, removed); save() }]);
     };
   });
 }
@@ -741,7 +768,8 @@ const HistoryScreen = {
         const m = kdate(k).toLocaleDateString(undefined, { month: "long", year: "numeric" });
         if (m !== cur) { html += (cur ? "</div>" : "") + `<div class="sec">${m}</div><div class="list">`; cur = m }
         const st = dayStats(k);
-        html += `<button class="row" data-day="${k}" style="--indent:72px">${ringsSVG(st, 46)}<div class="main"><div class="nm">${k === today() ? "Today" : kdate(k).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}</div><div class="meta num">${[st.ex + " exercise" + (st.ex > 1 ? "s" : ""), st.sets ? st.sets + " sets" : "", st.cardio ? st.cardio + " min cardio" : ""].filter(Boolean).join(" · ")}</div></div>${I.chev}</button>`;
+        const ses = S.sessions.filter(x => x.k === k), dur = ses.reduce((a, x) => a + x.dur, 0);
+        html += `<button class="row" data-day="${k}" style="--indent:72px">${ringsSVG(st, 46)}<div class="main"><div class="nm">${k === today() ? "Today" : kdate(k).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}${ses.length ? ` <span class="mute">· ${esc(ses.map(x => x.name).join(", "))}</span>` : ""}</div><div class="meta num">${[dur ? durText(dur) : "", st.ex + " exercise" + (st.ex > 1 ? "s" : ""), st.sets ? st.sets + " sets" : "", st.cardio ? st.cardio + " min cardio" : ""].filter(Boolean).join(" · ")}</div></div>${I.chev}</button>`;
       });
       html += "</div>";
     }
@@ -760,13 +788,286 @@ function DayScreen(k) {
   const label = k === today() ? "Today" : kdate(k).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   return {
     title: label, back: backLabel(), render(s) {
-      const st = dayStats(k), ents = (S.log[k] || []).filter(e => e.sets.length);
-      s.body.innerHTML = `<h1 class="large">${esc(label)}</h1>
+      const st = dayStats(k), ents = (S.log[k] || []).filter(e => e.sets.length), ses = S.sessions.filter(x => x.k === k);
+      s.body.innerHTML = `<h1 class="large">${esc(label)}</h1>${ses.map(x => `<div class="sesline"><b>${esc(x.name)}</b><span class="num">${durText(x.dur)} · ${x.sets} set${x.sets === 1 ? "" : "s"} · ${new Date(x.start).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span></div>`).join("")}
         <div class="card hero" style="margin-top:12px">${ringsSVG(st, 110)}<div class="legend"><div><div class="v num" style="color:var(--sets);font-size:22px">${st.sets}<small>/${S.goals.sets}</small></div><div class="l">Sets</div></div><div><div class="v num" style="color:var(--lime);font-size:22px">${st.groups}<small>/${S.goals.groups}</small></div><div class="l">Muscle groups</div></div><div><div class="v num" style="color:var(--cardio);font-size:22px">${st.cardio}<small>/${S.goals.cardio} min</small></div><div class="l">Cardio</div></div></div></div>
-        ${ents.length ? ents.map(en => { const e = exOf(en.ex); return `<div class="list" style="margin-top:12px">${exRow(e, "", "", true)}<div style="padding:2px 14px 12px 80px;font-size:15px" class="mute num">${en.sets.map((x, i) => isTimed(e) ? fmt(x.min) + " min" : (+x.kg ? fmt(x.kg) + " kg × " : "") + fmt(x.reps)).join("  ·  ")}</div></div>` }).join("") : `<div class="card empty"><b>Rest day</b><p>Nothing logged on this day.</p></div>`}`;
+        ${ents.length ? ents.map(en => { const e = exOf(en.ex); return `<div class="list" style="margin-top:12px">${exRow(e, "", "", true)}<div style="padding:2px 14px 12px 80px;font-size:15px" class="mute num">${en.sets.map((x, i) => isTimed(e) ? fmt(x.min) + " min" : (x.w ? "W " : "") + (+x.kg ? fmt(x.kg) + " kg × " : "") + fmt(x.reps)).join("  ·  ")}</div></div>` }).join("") : `<div class="card empty"><b>Rest day</b><p>Nothing logged on this day.</p></div>`}`;
       bindExRows(s.body);
     }
   };
+}
+
+// ---------------------------------------------------------------- Routines (v4)
+// S.routines = [{id, name, items:[{ex, sets?, reps?, kg?, ss?}]}]; ss = superset with the next item.
+// S.live = {start, name, rid, q:[item…], cur, base:{ex: sets already logged today before this workout}} while a workout runs.
+// S.sessions = [{id, k, start, end, dur, name, rid, ex:[names], sets}] once finished. Sets themselves always go in S.log as before.
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const rById = id => S.routines.find(r => r.id === id);
+function targetText(it) {
+  const e = exOf(it.ex);
+  if (isTimed(e)) return it.min ? fmt(it.min) + " min" : "";
+  return [it.sets ? `${it.sets} × ${it.reps || "–"}` : it.reps ? `${it.reps} reps` : "", +it.kg ? fmt(it.kg) + " kg" : ""].filter(Boolean).join(" · ");
+}
+function ssGroup(q, i) { let a = i, b = i; while (a > 0 && q[a - 1].ss) a--; while (b < q.length - 1 && q[b].ss) b++; return [a, b] }
+function ssLabels(q) { // "A1", "A2" for supersets, "" otherwise
+  const out = q.map(() => ""); let letter = 0;
+  for (let i = 0; i < q.length;) { const [a, b] = ssGroup(q, i); if (b > a) { const L = "ABCDEFGHIJ"[letter++ % 10]; for (let j = a; j <= b; j++) out[j] = L + (j - a + 1) } i = b + 1 }
+  return out;
+}
+function routineMeta(r) {
+  const n = r.items.length, sets = r.items.reduce((a, it) => a + (+it.sets || 0), 0);
+  return n ? `${n} exercise${n > 1 ? "s" : ""}${sets ? ` · ${sets} sets` : ""}` : "No exercises yet";
+}
+function itemsFromDay(k) {
+  return (S.log[k] || []).filter(en => en.sets.length).map(en => {
+    const e = exOf(en.ex), ws = work(en.sets);
+    if (isTimed(e)) return { ex: en.ex, min: en.sets.reduce((a, x) => a + (+x.min || 0), 0) };
+    const t = topSet(en.sets, false);
+    return { ex: en.ex, sets: ws.length || en.sets.length, reps: +t.reps || 10, kg: +t.kg || 0 };
+  });
+}
+function newRoutineSheet(items, then) {
+  openSheet(`<h3>${items ? "Save as routine" : "New routine"}</h3><label class="field"><input id="rname" type="text" maxlength="40" placeholder="${items ? "e.g. Push day" : "e.g. Push day"}" autocomplete="off" enterkeyhint="done"></label>${items ? `<p class="sub" style="margin:8px 4px 0">${items.length} exercise${items.length > 1 ? "s" : ""}, with today's sets, reps and weights as targets.</p>` : ""}<button class="btn" id="rsave">${items ? "Save routine" : "Create routine"}</button>`, sh => {
+    const inp = sh.querySelector("#rname"); setTimeout(() => inp.focus(), 300);
+    const go = () => { const name = inp.value.trim().replace(/^./, c => c.toUpperCase()) || "My routine"; const r = { id: uid(), name, items: items || [] }; S.routines.push(r); save(); closeSheet(); haptic(); then ? then(r) : toast(`“${name}” saved`) };
+    sh.querySelector("#rsave").onclick = go; inp.onkeydown = ev => { if (ev.key === "Enter") go() };
+  });
+}
+function routineRows(list, opts = {}) {
+  return list.map(r => `<div class="row rrow" data-rid="${r.id}">${opts.grip ? `<span class="grip" aria-label="Drag to reorder">${I.grip}</span>` : ""}<button class="main rmain" data-open="${r.id}"><div class="nm">${esc(r.name)}</div><div class="meta">${esc(r.items.map(it => it.ex).join(", ") || routineMeta(r))}</div></button><button class="startpill" data-start="${r.id}" aria-label="Start ${esc(r.name)}">${I.play}<span>Start</span></button></div>`).join("");
+}
+function bindRoutineRows(el) {
+  el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => push(RoutineScreen(b.dataset.open)));
+  el.querySelectorAll("[data-start]").forEach(b => b.onclick = () => startWorkout(b.dataset.start));
+}
+const RoutinesScreen = () => ({
+  title: "Routines", back: backLabel(), action: { label: "New routine", icon: I.plus, fn: () => newRoutineSheet(null, r => { push(RoutineScreen(r.id)); push(PickerScreen(r.id)) }) },
+  render(s) {
+    const rs = S.routines, todayItems = itemsFromDay(today());
+    s.body.innerHTML = `<h1 class="large">Routines</h1>` + (rs.length
+      ? `<div class="sub" style="margin-bottom:10px">Drag ≡ to reorder. Tap a routine to edit it.</div><div class="list" id="rlist">${routineRows(rs, { grip: true })}</div>`
+      : `<div class="card empty"><b>No routines yet</b><p>Save the exercises you repeat, like “Push day”, and start them with one tap.</p><button class="btn" id="rnew">New routine</button></div>`)
+      + (todayItems.length ? `<button class="btn ghost" id="rtoday" style="margin-top:12px">Save today's workout as a routine</button>` : "");
+    bindRoutineRows(s.body);
+    const n = s.body.querySelector("#rnew"); if (n) n.onclick = s.def.action.fn;
+    const t = s.body.querySelector("#rtoday"); if (t) t.onclick = () => newRoutineSheet(itemsFromDay(today()), r => push(RoutineScreen(r.id)));
+    const l = s.body.querySelector("#rlist"); if (l) sortable(l, ".rrow", (a, b) => { const [x] = S.routines.splice(a, 1); S.routines.splice(b, 0, x); save() });
+  }
+});
+function RoutineScreen(id) {
+  return {
+    title: (rById(id) || {}).name || "Routine", back: backLabel(), dock: true,
+    action: { label: "More", icon: I.more, fn: () => routineMenu(id) },
+    render(s) {
+      const r = rById(id); if (!r) { s.body.innerHTML = `<div class="card empty"><b>Routine deleted</b></div>`; s.dock.innerHTML = ""; return }
+      s.nav.querySelector(".t").textContent = r.name;
+      const lab = ssLabels(r.items);
+      s.body.innerHTML = `<h1 class="large">${esc(r.name)}</h1><div class="sub">${esc(routineMeta(r))}</div>
+        ${r.items.length ? `<div class="list" id="ilist" style="margin-top:14px">${r.items.map((it, i) => { const e = exOf(it.ex); return `<div class="row irow${lab[i] ? " ss" : ""}" data-i="${i}">${thumbHTML(e)}<button class="main" data-item="${i}"><div class="nm">${lab[i] ? `<span class="sstag">${lab[i]}</span>` : ""}${esc(it.ex)}</div><div class="meta num">${esc(targetText(it) || "Tap to set a target")}</div></button><span class="grip" aria-label="Drag to reorder">${I.grip}</span></div>` }).join("")}</div>` : `<div class="card empty" style="margin-top:14px"><b>No exercises yet</b><p>Add them in the order you do them.</p></div>`}
+        <button class="btn ghost" id="iadd" style="margin-top:12px">${I.plus.replace("<svg", '<svg width="18" height="18"')} Add exercises</button>`;
+      s.body.querySelector("#iadd").onclick = () => push(PickerScreen(id));
+      s.body.querySelectorAll("[data-item]").forEach(b => b.onclick = () => itemSheet(r.items, +b.dataset.item, save));
+      const l = s.body.querySelector("#ilist"); if (l) sortable(l, ".irow", (a, b) => { const [x] = r.items.splice(a, 1); r.items.splice(b, 0, x); save() });
+      s.dock.innerHTML = `<button class="btn" id="rstart" ${r.items.length ? "" : "disabled"}>${I.play} Start routine</button>`;
+      s.dock.querySelector("#rstart").onclick = () => startWorkout(id);
+    }
+  };
+}
+function routineMenu(id) {
+  const r = rById(id); if (!r) return;
+  openSheet(`<h3>${esc(r.name)}</h3><div class="list"><button class="opt" id="rren">Rename</button><button class="opt" id="rdup">Duplicate</button><button class="opt red" id="rdel">Delete routine</button></div><button class="btn ghost" id="rkeep">Cancel</button>`, sh => {
+    sh.querySelector("#rkeep").onclick = closeSheet;
+    sh.querySelector("#rren").onclick = () => openSheet(`<h3>Rename</h3><label class="field"><input id="rname" type="text" maxlength="40" value="${esc(r.name)}" autocomplete="off" enterkeyhint="done"></label><button class="btn" id="rsave">Save</button>`, sh2 => {
+      const inp = sh2.querySelector("#rname"); const go = () => { r.name = inp.value.trim() || r.name; closeSheet(); save() };
+      sh2.querySelector("#rsave").onclick = go; inp.onkeydown = ev => { if (ev.key === "Enter") go() };
+    });
+    sh.querySelector("#rdup").onclick = () => { const c = JSON.parse(JSON.stringify(r)); c.id = uid(); c.name = r.name + " copy"; S.routines.splice(S.routines.indexOf(r) + 1, 0, c); closeSheet(); save(); pop(); push(RoutineScreen(c.id)); toast("Duplicated") };
+    sh.querySelector("#rdel").onclick = () => {
+      const i = S.routines.indexOf(r); S.routines.splice(i, 1); closeSheet(); pop(); save();
+      toast(`“${r.name}” deleted`, ["Undo", () => { S.routines.splice(i, 0, r); save() }]);
+    };
+  });
+}
+// one exercise in a routine (or in the live workout's queue): targets, superset, move, remove
+function itemSheet(items, i, done) {
+  const it = items[i], e = exOf(it.ex), timed = isTimed(e), t = Object.assign({}, it);
+  const step = (k, label, unit, st) => `<div class="stp"><div class="lab">${label}</div><div class="ctl"><button class="pm" data-k="${k}" data-d="${-st}" aria-label="Less ${label}">${I.minus}</button><div style="flex:1;min-width:0"><input class="num" data-k="${k}" inputmode="decimal" value="${t[k] ? fmt(t[k]) : ""}" placeholder="–" aria-label="${label}"><div class="unit">${unit}</div></div><button class="pm" data-k="${k}" data-d="${st}" aria-label="More ${label}">${I.plus}</button></div></div>`;
+  const canSS = !timed && i < items.length - 1 && !isTimed(exOf(items[i + 1].ex));
+  openSheet(`<h3>${esc(it.ex)}</h3><p class="sub" style="margin:-6px 4px 10px">Target (optional)</p>
+    ${timed ? `<div class="steppers one">${step("min", "Time", "minutes", 5)}</div>` : `<div class="steppers three">${step("sets", "Sets", "sets", 1)}${step("reps", "Reps", "reps", 1)}${step("kg", "Weight", "kg", 2.5)}</div>`}
+    <div class="list">${canSS ? `<button class="opt" id="iss">Superset with ${esc(items[i + 1].ex)}${it.ss ? I.check : ""}</button>` : ""}${i > 0 ? '<button class="opt" id="iup">Move up</button>' : ""}${i < items.length - 1 ? '<button class="opt" id="idn">Move down</button>' : ""}<button class="opt red" id="irm">Remove</button></div>
+    <button class="btn" id="isave">Save</button>`, sh => {
+    sh.querySelectorAll(".pm").forEach(b => b.onclick = () => { const k = b.dataset.k; t[k] = Math.max(0, Math.round(((+t[k] || 0) + +b.dataset.d) * 100) / 100); const inp = sh.querySelector(`input[data-k=${k}]`); inp.value = t[k] ? fmt(t[k]) : ""; fitNum(inp); haptic(5) });
+    sh.querySelectorAll("input").forEach(inp => { fitNum(inp); inp.onfocus = () => setTimeout(() => inp.select(), 0); inp.oninput = () => { const n = parseFloat(inp.value.replace(",", ".")); t[inp.dataset.k] = isNaN(n) ? 0 : Math.max(0, n); fitNum(inp) } });
+    const apply = () => ["sets", "reps", "kg", "min"].forEach(k => { if (+t[k]) it[k] = k === "kg" || k === "min" ? +t[k] : Math.round(+t[k]); else delete it[k] });
+    sh.querySelector("#isave").onclick = () => { apply(); closeSheet(); done() };
+    const q = id => sh.querySelector(id);
+    if (q("#iss")) q("#iss").onclick = () => { apply(); if (it.ss) delete it.ss; else it.ss = 1; closeSheet(); done(); toast(it.ss ? "Superset: you'll alternate these two" : "Superset removed") };
+    if (q("#iup")) q("#iup").onclick = () => { apply(); items.splice(i - 1, 0, items.splice(i, 1)[0]); closeSheet(); done() };
+    if (q("#idn")) q("#idn").onclick = () => { apply(); items.splice(i + 1, 0, items.splice(i, 1)[0]); closeSheet(); done() };
+    q("#irm").onclick = () => { if (i > 0 && items[i - 1].ss && !it.ss) delete items[i - 1].ss; items.splice(i, 1); closeSheet(); done(); toast(`${it.ex} removed`, ["Undo", () => { items.splice(i, 0, it); done() }]) };
+  });
+}
+// drag ≡ to reorder rows of a list
+function sortable(list, sel, onMove) {
+  list.querySelectorAll(".grip").forEach(g => {
+    g.addEventListener("pointerdown", ev => {
+      ev.preventDefault(); const row = g.closest(sel), rows = [...list.querySelectorAll(sel)], from = rows.indexOf(row);
+      const h = row.offsetHeight, y0 = ev.clientY; let to = from; row.classList.add("lift"); g.setPointerCapture(ev.pointerId); haptic(6);
+      const move = e2 => { const dy = e2.clientY - y0; to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / h))); row.style.transform = `translateY(${dy}px)`;
+        rows.forEach((r, j) => { if (r === row) return; r.style.transform = j > from && j <= to ? `translateY(${-h}px)` : j < from && j >= to ? `translateY(${h}px)` : "" }) };
+      const up = () => { g.removeEventListener("pointermove", move); rows.forEach(r => { r.style.transform = "" }); row.classList.remove("lift"); if (to !== from) { haptic(8); onMove(from, to) } };
+      g.addEventListener("pointermove", move); g.addEventListener("pointerup", up, { once: true }); g.addEventListener("pointercancel", up, { once: true });
+    });
+  });
+}
+// pick exercises for a routine (id) or for the live workout ("live")
+function PickerScreen(target) {
+  const items = () => target === "live" ? (S.live ? S.live.q : []) : (rById(target) || { items: [] }).items;
+  return {
+    title: "Add exercises", back: "Done", alwaysTitle: true, live: false, render(s) {
+      if (!s.built) {
+        s.built = true; s.q = "";
+        s.body.innerHTML = `<div class="toolbar"><label class="search">${I.search}<input id="pq" type="search" placeholder="Search exercises" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></label></div><div id="pres"></div>`;
+        const q = s.body.querySelector("#pq"); q.oninput = () => { s.q = q.value; paint() }; q.onkeydown = e => { if (e.key === "Enter") q.blur() };
+      }
+      const paint = () => {
+        const have = new Set(items().map(it => it.ex));
+        const xs = searchList({ q: s.q, group: "All", equip: "Any", muscle: "" }).slice(0, 60);
+        const res = s.body.querySelector("#pres");
+        res.innerHTML = `<div class="count">${s.q ? xs.length + (xs.length === 60 ? "+" : "") + " results" : "Recent and popular"}${have.size ? ` · ${have.size} added` : ""}</div><div class="list">${xs.map(e => exRow(e, have.has(e.name) ? `<span class="added">${I.check}</span>` : `<span class="addp">${I.plus}</span>`, null, true)).join("")}</div>`;
+        res.querySelectorAll("[data-ex]").forEach(b => b.onclick = () => {
+          const n = b.dataset.ex, list = items(), j = list.findIndex(it => it.ex === n);
+          if (j >= 0) list.splice(j, 1); else { const it = { ex: n }; const e = exOf(n); if (!isTimed(e)) { it.sets = 3; it.reps = e.iso ? 12 : 10 } list.push(it); if (target === "live") { liveBase(n); if (S.live.q.length === 1) S.live.cur = 0 } }
+          haptic(6); save(); paint();
+        });
+      };
+      paint();
+    }
+  };
+}
+
+// ---------------------------------------------------------------- Live workout (v4)
+function liveBase(ex) { const en = (S.log[today()] || []).find(x => x.ex === ex); S.live.base = S.live.base || {}; if (!(ex in S.live.base)) S.live.base[ex] = en ? en.sets.length : 0 }
+function liveSets(ex) { const en = (S.log[today()] || []).find(x => x.ex === ex); return en ? en.sets.slice(Math.min(en.sets.length, (S.live.base || {})[ex] || 0)) : [] }
+const liveDone = it => { const ss = liveSets(it.ex); return isTimed(exOf(it.ex)) ? ss.length : work(ss).length };
+const itemDone = it => { const n = liveDone(it); return it.sets ? n >= it.sets : isTimed(exOf(it.ex)) ? n > 0 : false };
+function clockText(ms) { const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60; return h ? `${h}:${pad2(m)}:${pad2(sec)}` : `${m}:${pad2(sec)}` }
+function durText(sec) { if (sec < 60) return Math.max(1, Math.round(sec)) + " s"; const m = Math.round(sec / 60); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60 ? m % 60 + " min" : "") }
+setInterval(() => { if (!S.live) return; const t = clockText(Date.now() - S.live.start); document.querySelectorAll(".clock").forEach(c => { if (c.textContent !== t) c.textContent = t }) }, 250);
+function startWorkout(rid) {
+  const r = rid ? rById(rid) : null;
+  const go = () => {
+    S.live = { start: Date.now(), name: r ? r.name : "Workout", rid: r ? r.id : null, q: r ? JSON.parse(JSON.stringify(r.items)) : [], cur: 0, base: {} };
+    S.live.q.forEach(it => liveBase(it.ex));
+    rest && clearInterval(rest.t); rest = null;
+    save(); haptic(15); openWorkout();
+    if (!r) push(PickerScreen("live"));
+  };
+  if (S.live) {
+    openSheet(`<h3>${esc(S.live.name)} is still running</h3><p class="sub" style="margin:-6px 4px 12px"><span class="clock num">${clockText(Date.now() - S.live.start)}</span> so far. Sets you logged stay in your log either way.</p><button class="btn" id="wres">Resume ${esc(S.live.name)}</button><button class="btn ghost" id="wfin">Finish it and start ${r ? esc(r.name) : "a new one"}</button>`, sh => {
+      sh.querySelector("#wres").onclick = () => { closeSheet(); openWorkout() };
+      sh.querySelector("#wfin").onclick = () => { closeSheet(); finishWorkout(true); go() };
+    });
+    return;
+  }
+  go();
+}
+function openWorkout() {
+  const st = stacks[tab]; const open = st.list.find(x => x.def.session); if (open) { while (topS() !== open) pop(); return }
+  const bl = backLabel();
+  const ws = push({ title: S.live.name, short: "Workout", back: bl === S.live.name ? "Back" : bl, dock: true, hideTabs: true, live: true, session: true, alwaysTitle: true,
+    action: { label: "Finish workout", icon: '<span class="fin">Finish</span>', fn: () => finishSheet() },
+    render: renderWorkout, leave: s => { clearInterval(s.flipT) } });
+  ws.nav.querySelector(".t").innerHTML = `<span class="clock num" aria-label="Workout time">${clockText(Date.now() - S.live.start)}</span>`;
+}
+function renderWorkout(s) {
+  const L = S.live;
+  if (!L) { s.body.innerHTML = `<div class="card empty" style="margin-top:20px"><b>Workout finished</b></div>`; s.dock.innerHTML = ""; s.built = false; s.ex = null; return }
+  if (L.cur >= L.q.length) L.cur = Math.max(0, L.q.length - 1);
+  const it = L.q[L.cur];
+  if (!it) {
+    s.ex = null; s.built = false;
+    s.body.innerHTML = `${workoutHead()}<div class="card empty"><b>Empty workout</b><p>Add exercises as you go. The clock is already running.</p><button class="btn" id="wadd">Add exercises</button></div>`;
+    s.dock.innerHTML = ""; fitDock(s);
+    s.body.querySelector("#wadd").onclick = () => push(PickerScreen("live"));
+    return;
+  }
+  if (s.ex !== it.ex) { clearInterval(s.flipT); s.built = false; s.vals = null; s.wu = false; s.justLogged = null; s.ex = it.ex }
+  const e = exOf(it.ex);
+  if (!s.vals) { s.vals = Object.assign({}, lastValues(e)); if (!isTimed(e)) { if (+it.reps) s.vals.reps = it.reps; if (+it.kg) s.vals.kg = it.kg } else if (+it.min) s.vals.min = it.min }
+  const fresh = !s.built;
+  renderLogger(s, e);
+  if (fresh) {
+    const h = document.createElement("div"); h.id = "wkhead"; s.body.prepend(h);
+    const lb = s.dock.querySelector("#logbtn"), row = document.createElement("div"); row.className = "logrow";
+    lb.replaceWith(row); row.innerHTML = isTimed(e) ? "" : `<button class="wu" id="wu" aria-pressed="false">Warm-up</button>`; row.appendChild(lb);
+    const nx = document.createElement("div"); nx.id = "nextslot"; s.dock.querySelector("#steps").before(nx);
+    const wu = row.querySelector("#wu"); if (wu) wu.onclick = () => { s.wu = !s.wu; haptic(6); dockLabel(s, e) };
+  }
+  s.body.querySelector("#wkhead").innerHTML = workoutHead();
+  bindWorkoutHead(s);
+  dockLabel(s, e); fitDock(s);
+}
+function workoutHead() {
+  const L = S.live, lab = ssLabels(L.q);
+  return `<div class="wkhead"><b>${esc(L.name)}</b><span class="sub num">${L.q.length ? `Exercise ${L.cur + 1} of ${L.q.length}` : "Clock running"}</span></div>
+    <div class="qstrip" id="qstrip">${L.q.map((it, i) => { const n = liveDone(it), d = itemDone(it); return `<button class="qchip${i === L.cur ? " on" : ""}${d ? " done" : ""}" data-q="${i}">${lab[i] ? `<b class="sstag">${lab[i]}</b>` : ""}<span class="qn">${esc(it.ex)}</span><span class="qc num">${d && i !== L.cur ? I.check : isTimed(exOf(it.ex)) ? (n ? "✓" : "") : `${n}${it.sets ? "/" + it.sets : ""}`}</span></button>` }).join("")}<button class="qchip add" id="qadd" aria-label="Add exercises">${I.plus}</button></div>`;
+}
+function bindWorkoutHead(s) {
+  s.body.querySelectorAll("[data-q]").forEach(b => b.onclick = () => { const i = +b.dataset.q; if (i === S.live.cur) { itemSheet(S.live.q, i, () => { S.live.q.forEach(it => liveBase(it.ex)); save() }); return } S.live.cur = i; haptic(5); save(); s.scroll.scrollTop = 0 });
+  s.body.querySelector("#qadd").onclick = () => push(PickerScreen("live"));
+  const on = s.body.querySelector(".qchip.on"); if (on) { const st = s.body.querySelector("#qstrip"); st.scrollLeft = on.offsetLeft - 16 }
+}
+function nextIdx() { // first unfinished exercise after the current one (wrapping), or -1
+  const L = S.live, n = L.q.length;
+  for (let d = 1; d < n; d++) { const j = (L.cur + d) % n; if (!itemDone(L.q[j])) return j }
+  return -1;
+}
+function paintSessionDock(s, e) {
+  const slot = s.dock.querySelector("#nextslot"); if (!slot || !S.live) return;
+  const L = S.live, it = L.q[L.cur]; let html = "";
+  if (it && itemDone(it)) {
+    const j = nextIdx();
+    html = j >= 0 ? `<button class="nextbar" id="wnext"><span class="mute">Up next</span><b>${esc(L.q[j].ex)}</b>${I.chev}</button>` : `<button class="nextbar fin" id="wdone"><b>All done · Finish workout</b>${I.chev}</button>`;
+  }
+  if (slot.innerHTML !== html) { slot.innerHTML = html; fitDock(s) }
+  const wu = s.dock.querySelector("#wu"); if (wu) wu.setAttribute("aria-pressed", String(!!s.wu));
+  const nb = slot.querySelector("#wnext"); if (nb) nb.onclick = () => { S.live.cur = nextIdx(); haptic(8); save(); s.scroll.scrollTop = 0 };
+  const fb = slot.querySelector("#wdone"); if (fb) fb.onclick = finishSheet;
+}
+// after a set in a workout: supersets alternate (no rest between partners), rest after the last of the group
+function afterSessionSet(s, e, set) {
+  const L = S.live; if (!L || set.w) return true;
+  const [a, b] = ssGroup(L.q, L.cur); if (b === a) return true;
+  if (L.cur < b) { L.cur++; toast(`Superset · ${L.q[L.cur].ex}`); return false }
+  L.cur = a; return true;
+}
+function finishSheet() {
+  const L = S.live; if (!L) return;
+  const done = L.q.concat(Object.keys(L.base || {}).filter(x => !L.q.some(it => it.ex === x)).map(ex => ({ ex }))).filter(it => liveSets(it.ex).length);
+  const sets = done.reduce((a, it) => a + liveDone(it), 0);
+  openSheet(`<h3>Finish workout?</h3><div class="finsum"><div><b class="clock num">${clockText(Date.now() - L.start)}</b><span>Time</span></div><div><b class="num">${done.length}</b><span>Exercises</span></div><div><b class="num">${sets}</b><span>Sets</span></div></div>
+    <button class="btn" id="wfin">Finish and save</button><button class="btn ghost" id="wkeep">Keep going</button><div class="list" style="margin-top:12px"><button class="opt red" id="wdis">Discard workout</button></div>`, sh => {
+    sh.querySelector("#wfin").onclick = () => { closeSheet(); finishWorkout() };
+    sh.querySelector("#wkeep").onclick = closeSheet;
+    sh.querySelector("#wdis").onclick = () => { const was = S.live; S.live = null; if (rest) { clearInterval(rest.t); rest = null } closeSheet(); save(); leaveWorkout(); toast("Workout discarded. Logged sets stay in your log", ["Undo", () => { S.live = was; save() }]) };
+  });
+}
+function leaveWorkout(toRoot) { Object.keys(stacks).forEach(t => { const st = stacks[t]; const i = st.list.findIndex(x => x.def.session); if (i > 0) { const keep = toRoot ? 2 : i + 1; while (st.list.length > keep) { const x = st.list.splice(st.list.length - 2, 1)[0]; x.def.leave && x.def.leave(x); x.el.remove() } pop(t) } }) }
+function finishWorkout(quiet) {
+  const L = S.live; if (!L) return;
+  const names = [...new Set(L.q.map(it => it.ex).concat(Object.keys(L.base || {})))].filter(ex => liveSets(ex).length);
+  const end = Date.now(), dur = Math.round((end - L.start) / 1000);
+  const got = {}; names.forEach(ex => got[ex] = liveSets(ex));
+  S.live = null; if (rest) { clearInterval(rest.t); rest = null }
+  if (!names.length) { save(); if (!quiet) { leaveWorkout(); toast("Nothing logged, so nothing saved") } return }
+  const ses = { id: uid(), k: dkey(new Date(L.start)), start: L.start, end, dur, name: L.name, rid: L.rid, ex: names, sets: names.reduce((a, ex) => a + (isTimed(exOf(ex)) ? got[ex].length : work(got[ex]).length), 0) };
+  S.sessions.push(ses); save(); haptic(30);
+  if (quiet) return;
+  leaveWorkout(true);
+  setTimeout(() => push(DayScreen(ses.k)), 350);
+  toast(`Workout saved · ${durText(dur)}`, L.rid ? null : ["Save as routine", () => newRoutineSheet(names.map(ex => { const e = exOf(ex), ss = got[ex]; if (isTimed(e)) return { ex, min: ss.reduce((a, x) => a + (+x.min || 0), 0) }; const t = topSet(ss, false); return { ex, sets: work(ss).length || ss.length, reps: +t.reps || 10, kg: +t.kg || 0 } }))]);
 }
 
 // ---------------------------------------------------------------- boot
@@ -789,8 +1090,10 @@ async function boot() {
     navigator.serviceWorker.register("sw.js").catch(() => { });
     navigator.serviceWorker.ready.then(r => setTimeout(() => r.active && r.active.postMessage("warm-thumbs"), 3000)).catch(() => { });
     // a new version took over: reload quietly, but never in the middle of logging
-    navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !rest && !sheet.classList.contains("on") && Object.values(stacks).every(st => st.list.length === 1)) location.reload() });
+    // otherwise wait until the app is in the background with no workout running (everything is saved, so a reload loses nothing)
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (!had) return; if (!rest && !S.live && !sheet.classList.contains("on") && Object.values(stacks).every(st => st.list.length === 1)) location.reload(); else updateWaiting = true });
+    document.addEventListener("visibilitychange", () => { if (document.hidden && updateWaiting && !S.live) location.reload() });
   }
 }
-let lastDay = today();
+let lastDay = today(), updateWaiting = false;
 boot();
