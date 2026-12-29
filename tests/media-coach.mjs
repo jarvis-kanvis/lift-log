@@ -1,0 +1,26 @@
+// Coach screenshots (WebKit, iPhone 15, simulated Home Screen app). Usage: node tests/media-coach.mjs <outdir> [live url]
+import { webkit, devices } from "playwright";
+import http from "node:http"; import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url";
+import { NOW, seed } from "./seed-coach.mjs";
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), OUT = path.resolve(process.argv[2] || path.join(ROOT, "tests/out")); fs.mkdirSync(OUT, { recursive: true });
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".jpg": "image/jpeg" };
+const server = http.createServer((req, res) => { let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.endsWith("/")) p += "index.html"; const f = path.join(ROOT, p); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return } res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); fs.createReadStream(f).pipe(res) }).listen(0);
+const URL_ = (process.argv[3] || `http://localhost:${server.address().port}/`) + "?sim=1", errors = [];
+const browser = await webkit.launch(), page = await (await browser.newContext({ ...devices["iPhone 15"], deviceScaleFactor: 3 })).newPage();
+page.on("console", m => m.type() === "error" && errors.push(m.text())); page.on("pageerror", e => errors.push(String(e)));
+await page.clock.setFixedTime(NOW);
+await page.addInitScript(x => { Object.defineProperty(navigator, "standalone", { get: () => true }); if (!sessionStorage.getItem("s")) { localStorage.setItem("liftlog.v1", JSON.stringify(x)); sessionStorage.setItem("s", 1) } }, seed());
+const v = s => page.locator(`.stack.on .screen:last-child ${s}`), w = ms => page.waitForTimeout(ms), shot = async n => { await w(450); await page.screenshot({ path: path.join(OUT, n + ".png") }) };
+const toSec = t => page.evaluate(t => { const sc = document.querySelector(".stack.on .screen:last-child .scroll"), h = [...sc.querySelectorAll(".sec")].find(x => x.textContent.startsWith(t)); sc.scrollTop += h.getBoundingClientRect().top - 110 }, t);
+const tab = async t => { await page.click(`.tabbar [data-t=${t}]`); await w(400) };
+await page.goto(URL_); await page.waitForSelector(".tabbar"); await w(700);
+await page.evaluate(() => { S.physique = { id: "vtaper", up: 10, from: { Shoulders: 5, Back: 3, Chest: 6 }, set: "2026-10-12" }; save() });
+await shot("1-grow-home"); await toSec("This week"); await shot("2-this-week-wins"); await toSec("Stalled"); await shot("3-stalled-goal"); await toSec("Your goal"); await shot("4-goal-projection"); await toSec("Strength by"); await shot("11-muscle-list");
+await tab("body"); await shot("5-body-growth"); await toSec("Needs"); await shot("12-needs-attention");
+await tab("grow"); await v(".scroll").evaluate(e => e.scrollTop = 0); await v('[data-area="Chest"]').first().click(); await shot("6-chest-trend"); await v(".back").click(); await w(400);
+await page.evaluate(() => openLogger("Barbell row")); await shot("7-stalled-next-set"); await v(".back").click(); await w(400);
+await page.evaluate(() => openLogger("Bench press")); await w(400); await v("#target").click(); await v("#logbtn").click(); await shot("8-record"); await w(2200); await v(".back").click(); await w(400);
+await page.evaluate(() => push(RecapScreen())); await shot("9-weekly-recap"); await v(".back").click(); await w(400);
+await page.evaluate(() => goalSheet()); await shot("10-set-goal");
+console.log(JSON.stringify({ url: URL_, sw: await page.evaluate(async () => (await (await fetch("sw.js", { cache: "reload" })).text()).match(/VERSION = "([^"]+)"/)[1]), errors }));
+await browser.close(); server.close();

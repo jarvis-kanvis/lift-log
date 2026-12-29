@@ -1,7 +1,7 @@
 // Lift Log service worker: app shell precached, thumbnails and CDN images cached on first view.
-const VERSION = "v4.3.0"; // bump on every deploy so installed apps pick up the new files
+const VERSION = "v5.0.0"; // bump on every deploy so installed apps pick up the new files
 const SHELL = "liftlog-shell-" + VERSION, THUMBS = "liftlog-thumbs-v1", IMGS = "liftlog-img-v1";
-const FILES = ["./", "index.html", "app.css", "app.js", "data/ex.json", "data/how.json", "manifest.webmanifest",
+const FILES = ["./", "index.html", "app.css", "coach.js", "app.js", "data/ex.json", "data/how.json", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {

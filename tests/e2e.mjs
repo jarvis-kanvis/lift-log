@@ -37,7 +37,7 @@ const V1 = {
 async function run(browserType, ctxOpts, label, launchOpts = {}) {
   console.log(`\n${label}`);
   const browser = await browserType.launch(launchOpts);
-  const ctx = await browser.newContext({ ...ctxOpts });
+  const ctx = await browser.newContext({ ...ctxOpts }); ctx.setDefaultTimeout(8000);
   const errors = [];
   const page = await ctx.newPage();
   const watch = p => { p.on("console", m => { if (m.type() === "error") errors.push(m.text() + " @" + (m.location().url || "").slice(-60)) }); p.on("pageerror", e => errors.push(String(e))) };
@@ -45,6 +45,8 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await page.addInitScript(v1 => { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("liftlog.v1", JSON.stringify(v1)); sessionStorage.setItem("seeded", "1") } }, V1);
   await page.goto(BASE);
   await page.waitForSelector(".tabbar");
+  ok(await page.locator(".tabbar button.on").getAttribute("data-t") === "grow" && await page.locator(".stack.on .verdict").count() === 1, "opens on the Grow screen");
+  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
   const st = () => page.evaluate(() => JSON.parse(localStorage.getItem("liftlog.v1")));
   const vis = s => page.locator(`.stack.on .screen:last-child ${s}`);
 
@@ -76,6 +78,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
 
   // ---- body view from v1 data
   await page.click(".tabbar [data-t=body]"); await page.waitForTimeout(300);
+  await vis('[data-bm="recent"]').click(); await page.waitForTimeout(150);
   const bodyTxt = await vis(".body").innerText();
   ok(/muscles trained in the last 7 days/.test(bodyTxt), "body view renders");
   ok(await vis('svg [data-m="Mid chest"].k2').count() >= 1, "Mid chest lit on the figure from yesterday's bench press");
@@ -218,7 +221,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await vis(".list [data-ex]").count() === 2, "today's workout lists both exercises");
 
   // ---- layout: tap targets & nothing under the tab bar
-  for (const t of ["today", "log", "progress", "body", "history"]) {
+  for (const t of ["grow", "today", "log", "body", "history"]) {
     await page.click(`.tabbar [data-t=${t}]`); await page.waitForTimeout(350);
     const r = await page.evaluate(() => {
       const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll");
@@ -331,7 +334,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await vis("#pq").fill("squat"); await vis('#pres [data-ex="Squat"]').first().click(); await page.waitForTimeout(150);
   await vis(".back").click(); await page.waitForTimeout(450);
   ok(await vis("h1").first().innerText() === "Squat" && (await st()).live.q.length === 1, "empty workout: add exercises as you go");
-  await page.reload(); await page.waitForSelector(".tabbar"); await page.waitForTimeout(500);
+  await page.reload(); await page.waitForSelector(".tabbar"); await page.waitForTimeout(500); await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
   ok(await vis("#resume").count() === 1, "workout in progress survives a reload");
   await vis("#resume").click(); await page.waitForTimeout(450);
   await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#wdis"); await page.waitForTimeout(600);
@@ -348,7 +351,8 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
     add(d[14], "Bench press", [{ reps: 8, kg: 55 }, { reps: 8, kg: 55 }]); add(d[21], "Bench press", [{ reps: 8, kg: 52.5 }, { reps: 10, kg: 40, w: 1 }]);
     add(d[35], "Bench press", [{ reps: 8, kg: 50 }]); add(d[42], "Bench press", [{ reps: 8, kg: 47.5 }]); add(d[42], "Squat", [{ reps: 5, kg: 90 }]); save() },
     Object.fromEntries([14, 21, 35, 42].map(n => [n, day(n)])));
-  await page.click(".tabbar [data-t=progress]"); await page.waitForTimeout(500);
+  const charts = async () => { await page.click(".tabbar [data-t=grow]"); await page.waitForTimeout(400); while (await vis(".back").count()) { await vis(".back").click(); await page.waitForTimeout(400) } await vis("#charts").click(); await page.waitForTimeout(500) };
+  await charts();
   let pt = await vis(".body").innerText();
   ok(/week(s)? streak/.test(pt) && /goal 3 a week/.test(pt), "Progress: streak with the weekly goal");
   ok(await vis("svg.chart rect").count() === 12 && /this week/.test(await vis(".sec").first().innerText()), "weekly volume: 12 bars");
@@ -419,7 +423,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await page.mouse.click(200, 60); await page.waitForTimeout(350);
   await vis("#rx").click().catch(() => { });
   await vis(".back").click(); await page.waitForTimeout(400); await vis("#q").fill("");
-  await page.click(".tabbar [data-t=progress]"); await page.waitForTimeout(400); if (!(await vis("#recs").count())) { await page.click(".tabbar [data-t=progress]"); await page.waitForTimeout(500) } await vis("#recs").click(); await page.waitForTimeout(450);
+  await charts(); await vis("#recs").click(); await page.waitForTimeout(450);
   ok(await vis('[data-prog="Squat"] .rt b').innerText() === "257 lb", `records in lb (Squat est. 1RM 116.7 kg → ${await vis('[data-prog="Squat"] .rt b').innerText()})`);
   await vis(".back").click(); await page.waitForTimeout(400);
   await page.click(".tabbar [data-t=history]"); await page.waitForTimeout(400);
@@ -497,6 +501,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
       await page.reload(); await page.waitForSelector(".tabbar"); await page.waitForTimeout(800);
       await ctx.setOffline(true);
       await page.reload(); await page.waitForSelector(".tabbar", { timeout: 8000 }).catch(() => { });
+      await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
       const off = await page.evaluate(() => ({ tabs: !!document.querySelector(".tabbar"), cat: typeof CAT_ALL !== "undefined" ? CAT_ALL.length : 0, controlled: !!navigator.serviceWorker.controller }));
       ok(off.tabs && off.cat >= 870 && off.controlled, `offline reload works (controlled=${off.controlled}, ${off.cat} exercises)`);
       ok((await st()).routines.filter(r => r.plan).length === 3 && await vis("[data-start]").count() > 0, "plan routines still there offline");

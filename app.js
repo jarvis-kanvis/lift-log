@@ -1,5 +1,6 @@
 "use strict";
-/* Lift Log v4 — single-page PWA. Data lives in localStorage "liftlog.v1" (shape kept from v1; v4 adds routines, sessions, live). */
+/* Lift Log v5: single-page PWA. Data lives in localStorage "liftlog.v1" (shape kept from v1; v4 adds routines, sessions, live;
+   v5 adds the optional physique goal). Trends, records and coaching live in coach.js. */
 
 // ---------------------------------------------------------------- data model
 const MUSCLES = {
@@ -41,7 +42,7 @@ function migrate(d) {
   d.v = 3;
   return d;
 }
-function save() { LAST = null; try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { toast("Couldn't save: storage is full") } dirty() }
+function save() { LAST = null; COACH = null; try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { toast("Couldn't save: storage is full") } dirty() }
 function saveUI() { try { localStorage.setItem(UIKEY, JSON.stringify(UI)) } catch (e) { } }
 
 let CAT = [], BYNAME = new Map(), HOW = null;
@@ -252,8 +253,8 @@ function beep() {
 }
 
 // ---------------------------------------------------------------- navigation (one stack per tab)
-const TABS = [["today", "Today", I.tabToday], ["log", "Exercises", I.tabLog], ["progress", "Progress", I.tabProg], ["body", "Body", I.tabBody], ["history", "History", I.tabHist]];
-const stacks = {}; let tab = "today";
+const TABS = [["grow", "Grow", I.tabProg], ["today", "Today", I.tabToday], ["log", "Exercises", I.tabLog], ["body", "Body", I.tabBody], ["history", "History", I.tabHist]];
+const stacks = {}; let tab = "grow";
 const root = document.getElementById("root");
 
 function makeScreen(def) {
@@ -349,7 +350,7 @@ const toastEl = document.createElement("div"); toastEl.className = "toast"; toas
 let toastT;
 function toast(msg, action) {
   toastEl.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action[0])}</button>` : ""}`;
-  toastEl.classList.toggle("has", !!action);
+  toastEl.classList.toggle("has", !!action); toastEl.classList.remove("win");
   if (action) toastEl.querySelector("button").onclick = () => { toastEl.classList.remove("on"); action[1]() };
   toastEl.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove("on"), action ? 4500 : 2200);
 }
@@ -540,7 +541,7 @@ function renderLogger(s, e) {
     const hero = e.img && e.id ? `<div class="hero-img" id="hero"><img class="a" src="thumbs/${encodeURIComponent(e.id)}.jpg" alt="${esc(e.name)} start position"><img class="b" crossorigin="anonymous" alt="" loading="lazy"></div>` : `<div class="hero-img none">${e.kind === "c" ? I.heart : I.dumb}</div>`;
     s.body.innerHTML = `<div class="lhead">${hero}<div class="lt"><h1>${esc(e.name)}</h1>
       <div class="musc">${e.kind === "c" ? "<b>Cardio</b> · counts toward the blue ring" : e.m.length ? `<b>${esc(e.m.join(", "))}</b>${e.sec && e.sec.length ? " · also " + esc(e.sec.slice(0, 3).join(", ")) : ""}` : "Custom exercise"}${e.eq && EQUIP_LABEL[e.eq] && e.kind !== "c" ? " · " + EQUIP_LABEL[e.eq] : ""}</div></div><div class="lbtns">${e.eq === "barbell" || e.eq === "ez bar" ? `<button class="fav" id="plates" aria-label="Plate calculator">${I.plates}</button>` : ""}<button class="fav" id="fav" aria-label="Favourite"></button></div></div>
-      <div id="lastslot"></div>
+      <div id="lastslot"></div><div id="targetslot"></div>
       ${e.id ? `<details class="how" id="how"><summary>How to do it <svg viewBox="0 0 8 14"><path d="M1 1l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary><ol id="howl"><li class="mute">Loading…</li></ol><div class="src">From free-exercise-db (public domain)</div></details>` : ""}
       <div id="sets"></div><div id="hist"></div>`;
     s.dock.innerHTML = '<div id="restslot"></div><div id="steps"></div><button class="btn num" id="logbtn"></button>';
@@ -566,13 +567,13 @@ function renderLogger(s, e) {
   let maxKg = 0, wn = 0;
   const nw = work(sets).length, nwu = sets.length - nw;
   setsEl.innerHTML = sets.length ? `<div class="sec">Today<small class="num">${timed ? sets.reduce((a, x) => a + (+x.min || 0), 0) + " min" : nw + " set" + (nw === 1 ? "" : "s") + (nwu ? ` · ${nwu} warm-up` : "")}</small></div><div class="list setlist">${sets.map((x, i) => {
-    let prTag = ""; if (!timed && !x.w && +x.kg > best && +x.kg > maxKg && best > 0) prTag = '<span class="pr">Best</span>'; if (!timed && !x.w) maxKg = Math.max(maxKg, +x.kg || 0);
+    let prTag = ""; if (!timed && !x.w && prOf(x)) prTag = '<span class="pr">Record</span>'; else if (!timed && !x.w && +x.kg > best && +x.kg > maxKg && best > 0) prTag = '<span class="pr heavy">Heaviest</span>'; if (!timed && !x.w) maxKg = Math.max(maxKg, +x.kg || 0);
     const no = x.w ? "W" : ++wn;
     return `<button class="row ${i === newIdx ? "new" : ""}${x.w ? " wu" : ""}" data-i="${i}" aria-label="${x.w ? "Warm-up set" : "Set " + no}. Tap for options"><span class="setno num">${no}</span><div class="main setv num">${timed ? `${fmt(x.min)} <small>min</small>` : `${+x.kg ? fmt(toU(x.kg)) + ` <small>${unit()}</small> × ` : ""}${fmt(x.reps)} <small>reps</small>`}${prTag}</div></button>`
   }).join("")}</div>`
     : "";
   setsEl.querySelectorAll("[data-i]").forEach(b => b.onclick = () => setMenu(e, +b.dataset.i));
-  renderLast(s, e, prevSess, sets.length); renderHist(s, e);
+  renderLast(s, e, prevSess, sets.length); targetCard(s, e, sets); renderHist(s, e);
   if (newIdx != null) { const r = setsEl.querySelector(`[data-i="${newIdx}"]`); r && requestAnimationFrame(() => r.scrollIntoView({ block: "nearest", behavior: "smooth" })) }
   renderDock(s, e);
 }
@@ -637,6 +638,7 @@ function holdRepeat(b, fn) {
 function dockLabel(s, e) {
   const en = (S.log[today()] || []).find(x => x.ex === e.name), n = en ? work(en.sets).length : 0;
   s.dock.querySelector("#logbtn").textContent = isTimed(e) ? `Log ${fmt(s.vals.min)} min` : s.wu ? "Log warm-up" : `Log set ${n + 1}`;
+  if (s.paintTarget && s.body.querySelector("#target")) s.paintTarget();
   if (s.def.session) paintSessionDock(s, e);
 }
 function renderDock(s, e) {
@@ -656,14 +658,14 @@ function logSet(s, e) {
   if (timed ? !set.min : !set.reps) { toast(timed ? "Set the minutes first" : "Set the reps first"); return }
   const k = today(); S.log[k] = S.log[k] || [];
   let en = S.log[k].find(x => x.ex === e.name); if (!en) { en = { ex: e.name, sets: [], t: Date.now() }; S.log[k].push(en) }
-  const best = bestKg(e.name, true);
+  const best = bestKg(e.name, true), lvl = timed || set.w ? null : groupLevel(e);
   en.sets.push(set); s.justLogged = en.sets.length - 1;
   haptic(15);
   const prevMaxWork = Math.max(0, ...en.sets.slice(0, -1).filter(x => !x.w).map(x => +x.kg || 0));
-  if (!timed && !set.w && best > 0 && set.kg > best && set.kg > prevMaxWork) setTimeout(() => toast(`New best: ${wt(set.kg)}`), 250);
   const restNow = s.def.session ? afterSessionSet(s, e, set) : true;
   if (!timed) { if (restNow) startRest(e.name) } else { rest = null; toast(`${fmt(set.min)} min logged`) }
   save(); // re-renders logger (dirty → visible screen) and marks Today rings for animation
+  if (!timed && !set.w && !celebrate(e, set, lvl) && best > 0 && set.kg > best && set.kg > prevMaxWork) setTimeout(() => toast(`Heaviest yet: ${wt(set.kg)}`), 250);
 }
 function setMenu(e, i) {
   const k = today(), en = (S.log[k] || []).find(x => x.ex === e.name); if (!en) return; const x = en.sets[i]; const timed = isTimed(e);
@@ -746,14 +748,27 @@ const FIG = {
 };
 const BodyScreen = {
   title: "Body", render(s) {
+    const mode = UI.bodyMode === "recent" ? "recent" : "growth";
+    const seg = `<div class="seg" role="tablist">${[["growth", "Growth"], ["recent", "Last trained"]].map(([k, l]) => `<button role="tab" data-bm="${k}" class="${k === mode ? "on" : ""}" aria-selected="${k === mode}">${l}</button>`).join("")}</div>`;
     const ms = muscleState(); const trained = ALL_MUSCLES.filter(m => heat(ms[m]) > 0).length;
     const paint = svg => svg.replace(/data-m="([^"]+)"/g, (a, m) => `${a} class="k${heat(ms[m])}"`);
     const when = m => !ms[m].last ? "Never" : daysAgo(ms[m].last) === 0 ? "Today" : daysAgo(ms[m].last) === 1 ? "Yesterday" : daysAgo(ms[m].last) + " days ago";
-    s.body.innerHTML = `<h1 class="large">Body</h1>
+    if (mode === "recent") s.body.innerHTML = `<h1 class="large">Body</h1>${seg}
       <div style="margin:8px 0 4px"><div class="big num">${trained}<small> of ${ALL_MUSCLES.length}</small></div><div class="sub">muscles trained in the last 7 days</div></div>
       <div class="figs"><figure><svg viewBox="0 0 100 190" role="img" aria-label="Front">${paint(FIG.front)}</svg><figcaption>Front</figcaption></figure><figure><svg viewBox="0 0 100 190" role="img" aria-label="Back">${paint(FIG.back)}</svg><figcaption>Back</figcaption></figure></div>
       <div class="keyrow"><span><i class="k2" style="background:var(--lime)"></i>0–2 days</span><span><i style="background:#6a8f2c"></i>3–6 days</span><span><i style="background:#38383e"></i>7+ days or never</span></div>
       ${Object.entries(MUSCLES).filter(([g]) => g !== "Cardio").map(([g, list]) => `<div class="sec">${g}</div><div class="list">${list.map(m => `<button class="row" data-mus="${m}" style="--indent:36px"><span class="dot" style="background:${["#38383e", "#6a8f2c", "var(--lime)"][heat(ms[m])]}"></span><div class="main"><div class="nm">${m}</div><div class="meta num">${ms[m].week ? ms[m].week + " set" + (ms[m].week > 1 ? "s" : "") + " this week" : "No sets this week"}</div></div><span class="rt">${when(m)}</span>${I.chev}</button>`).join("")}</div>`).join("")}`;
+    else {
+      const G = bodyGrowth();
+      s.body.innerHTML = `<h1 class="large">Body</h1>${seg}
+      <div style="margin:12px 0 4px"><div class="big num">${G.up}<small> of ${ALL_MUSCLES.length}</small></div><div class="sub num">muscles improving · ${G.off} untrained${G.down ? ` · ${G.down} declining` : ""}</div></div>
+      <div class="figs"><figure><svg viewBox="0 0 100 190" role="img" aria-label="Front">${G.paint(FIG.front)}</svg><figcaption>Front</figcaption></figure><figure><svg viewBox="0 0 100 190" role="img" aria-label="Back">${G.paint(FIG.back)}</svg><figcaption>Back</figcaption></figure></div>
+      <div class="keyrow">${[["improving", "Improving"], ["flat", "Flat"], ["declining", "Declining"], ["untrained", `Untrained ${LIFT_DAY_GAP}+ days`], ["new", "New"]].map(([k, l]) => `<span>${stDot(k)}${l}</span>`).join("")}</div>
+      ${G.need.length ? `<div class="sec">Needs attention<small class="num">${G.need.length}</small></div><div class="list" id="need">${G.need.slice(0, 6).map(G.row).join("")}</div>` : `<div class="sec">Nothing neglected</div><p class="sub" style="margin:0 4px">Every muscle was trained in the last ${LIFT_DAY_GAP} days and none is slipping.</p>`}
+      ${Object.entries(MUSCLES).filter(([g]) => g !== "Cardio").map(([g, list]) => `<div class="sec">${g}</div><div class="list">${list.map(m => G.row(areaStatus(m))).join("")}</div>`).join("")}`;
+      bindAreas(s.body);
+    }
+    s.body.querySelectorAll("[data-bm]").forEach(b => b.onclick = () => { UI.bodyMode = b.dataset.bm; saveUI(); haptic(5); renderScreen(s) });
     s.body.querySelectorAll("[data-mus]").forEach(b => b.onclick = () => push(MuscleScreen(b.dataset.mus)));
     s.body.querySelectorAll("svg [data-m]").forEach(p => p.addEventListener("click", () => { haptic(5); push(MuscleScreen(p.dataset.m)) }));
   }
@@ -764,8 +779,9 @@ function MuscleScreen(m) {
       const xs = searchList({ q: "", group: "All", equip: "Any", muscle: m }).filter(e => e.kind === "w");
       const ms = muscleState()[m];
       s.body.innerHTML = `<h1 class="large">${esc(m)}</h1><div class="sub">${ms && ms.last ? `Last trained ${daysAgo(ms.last) === 0 ? "today" : relDay(ms.last)}` : "Not trained yet"} · ${xs.length} exercises</div>
+        ${areaPanel(m)}${areaStatus(m).lifts.length ? '<div class="sec">Exercises</div>' : ""}
         <div class="list" style="margin-top:14px">${xs.slice(0, 60).map(e => exRow(e)).join("")}</div>${xs.length > 60 ? `<button class="btn ghost" id="all" style="margin-top:12px">See all ${xs.length} in Exercises</button>` : ""}`;
-      bindExRows(s.body);
+      bindExRows(s.body); bindProg(s.body);
       const a = s.body.querySelector("#all"); if (a) a.onclick = () => { F.q = ""; F.group = "All"; F.equip = "Any"; F.muscle = m; const ls = stacks.log.list[0]; ls.dirty = true; switchTab("log", { keep: true }); renderScreen(ls) };
     }
   };
@@ -810,7 +826,7 @@ function DayScreen(k) {
       const st = dayStats(k), ents = (S.log[k] || []).filter(e => e.sets.length), ses = S.sessions.filter(x => x.k === k);
       s.body.innerHTML = `<h1 class="large">${esc(label)}</h1>${ses.map(x => `<div class="sesline"><b>${esc(x.name)}</b><span class="num">${durText(x.dur)} · ${x.sets} set${x.sets === 1 ? "" : "s"} · ${new Date(x.start).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span></div>`).join("")}
         <div class="card hero" style="margin-top:12px">${ringsSVG(st, 110)}<div class="legend"><div><div class="v num" style="color:var(--sets);font-size:22px">${st.sets}<small>/${S.goals.sets}</small></div><div class="l">Sets</div></div><div><div class="v num" style="color:var(--lime);font-size:22px">${st.groups}<small>/${S.goals.groups}</small></div><div class="l">Muscle groups</div></div><div><div class="v num" style="color:var(--cardio);font-size:22px">${st.cardio}<small>/${S.goals.cardio} min</small></div><div class="l">Cardio</div></div></div></div>
-        ${ents.length ? ents.map(en => { const e = exOf(en.ex); return `<div class="list" style="margin-top:12px">${exRow(e, "", "", true)}<div style="padding:2px 14px 12px 80px;font-size:15px" class="mute num">${en.sets.map((x, i) => isTimed(e) ? fmt(x.min) + " min" : (x.w ? "W " : "") + (+x.kg ? wt(x.kg) + " × " : "") + fmt(x.reps)).join("  ·  ")}</div></div>` }).join("") : `<div class="card empty"><b>Rest day</b><p>Nothing logged on this day.</p></div>`}`;
+        ${ents.length ? ents.map(en => { const e = exOf(en.ex); return `<div class="list" style="margin-top:12px">${exRow(e, "", "", true)}<div style="padding:2px 14px 12px 80px;font-size:15px" class="mute num">${en.sets.map((x, i) => isTimed(e) ? fmt(x.min) + " min" : (x.w ? "W " : "") + (+x.kg ? wt(x.kg) + " × " : "") + fmt(x.reps) + (prOf(x) ? ' <span class="pr">Record</span>' : "")).join("  ·  ")}</div></div>` }).join("") : `<div class="card empty"><b>Rest day</b><p>Nothing logged on this day.</p></div>`}`;
       bindExRows(s.body);
     }
   };
@@ -1078,7 +1094,7 @@ function renderWorkout(s) {
     const lb = s.dock.querySelector("#logbtn"), row = document.createElement("div"); row.className = "logrow";
     lb.replaceWith(row); row.innerHTML = isTimed(e) ? "" : `<button class="wu" id="wu" aria-pressed="false">Warm-up</button>`; row.appendChild(lb);
     const nx = document.createElement("div"); nx.id = "nextslot"; s.dock.querySelector("#steps").before(nx);
-    const wu = row.querySelector("#wu"); if (wu) wu.onclick = () => { s.wu = !s.wu; haptic(6); dockLabel(s, e) };
+    const wu = row.querySelector("#wu"); if (wu) wu.onclick = () => { s.wu = !s.wu; haptic(6); targetCard(s, e, ((S.log[today()] || []).find(x => x.ex === e.name) || { sets: [] }).sets); dockLabel(s, e) };
   }
   s.body.querySelector("#wkhead").innerHTML = workoutHead();
   bindWorkoutHead(s);
@@ -1253,6 +1269,7 @@ function ExProgressScreen(name) {
         <div class="chead"><b class="num" id="cv">${esc(m[2](lastV))}</b><span class="mute num" id="cd">${esc(dayLabel(shown[shown.length - 1].k))}${shown.length > 1 && ch ? ` · <span class="${ch > 0 ? "up" : "down"}">${ch > 0 ? "+" : ""}${Math.round(ch)}%</span> over ${shown.length} sessions` : ""}</span></div>
         <div class="chartbox" id="cbox">${lineChart(shown, m[0], "x")}${s.m === "e1" ? '<div class="cap">Estimated 1-rep max per session (Epley: weight × (1 + reps ÷ 30)), from working sets.</div>' : s.m === "vol" ? '<div class="cap">Working sets, weight × reps per session.</div>' : s.m === "kg" ? '<div class="cap">Heaviest working set per session. Tap the chart for any point.</div>' : ""}</div>
         ${best ? `<div class="list"><div class="row hrow"><div class="main"><div class="nm">Best set</div></div><span class="rt num">${esc(setText(best.top, false))} · ${esc(shortDate(best.k))}</span></div><div class="row hrow"><div class="main"><div class="nm">Best est. 1RM</div></div><span class="rt num">${fmt(r1(be1.e1))} ${unit()} · ${esc(shortDate(be1.k))}</span></div><div class="row hrow"><div class="main"><div class="nm">Sessions</div></div><span class="rt num">${pts.length} since ${esc(shortDate(pts[0].k))}</span></div></div>` : ""}
+        ${liftCoach(name)}
         <button class="btn ghost" id="openlog" style="margin-top:16px">Log ${esc(name)}</button>`;
       s.body.querySelectorAll(".seg [data-m]").forEach(b => b.onclick = () => { s.m = b.dataset.m; haptic(5); renderScreen(s) });
       s.body.querySelector("#openlog").onclick = () => openLogger(name);
@@ -1340,10 +1357,10 @@ async function boot() {
   tb.innerHTML = `<div class="in">${TABS.map(([k, l, ic]) => `<button data-t="${k}" aria-label="${l}">${ic}<span>${l}</span></button>`).join("")}</div>`;
   document.body.appendChild(tb);
   tb.querySelectorAll("button").forEach(b => b.onclick = () => { haptic(4); switchTab(b.dataset.t) });
-  const defs = { today: TodayScreen, log: LogScreen, progress: ProgressScreen, body: BodyScreen, history: HistoryScreen };
+  const defs = { grow: GrowScreen, today: TodayScreen, log: LogScreen, body: BodyScreen, history: HistoryScreen };
   Object.entries(defs).forEach(([k, def]) => { const el = document.createElement("section"); el.className = "stack"; root.appendChild(el); stacks[k] = { el, list: [] }; const s = makeScreen(def); stacks[k].list.push(s); el.appendChild(s.el) });
   tab = "";
-  switchTab("today");
+  switchTab("grow"); // the first thing you see: am I growing?
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (rest) tickRest(); if (lastDay !== today()) { lastDay = today(); dirty() } } });
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     const had = !!navigator.serviceWorker.controller;
