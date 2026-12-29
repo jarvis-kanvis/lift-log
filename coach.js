@@ -123,38 +123,49 @@ function stallOf(ses) { // not a new best in the last 3+ sessions
   return { n: n - 1 - at, since: ses[at].k, slipping: ses[n - 1].score < before * .95 };
 }
 function repRange(e, it, ses) { // the routine's range if there is one, otherwise what this person actually does
+  const P = !it && activePlan(); if (P) it = P.days.flatMap((d, i) => dayOf(P, i).items).find(i => i.ex === e.name && +i.reps);
   if (!it) for (const r of S.routines) { const x = r.items.find(i => i.ex === e.name && +i.reps); if (x) { it = x; break } }
-  if (it && +it.reps) return [+it.reps, Math.max(+it.reps, +it.repsMax || 0)];
+  if (it && +it.reps) return [+it.reps, Math.max(+it.reps, +it.repsMax || 0), 1];
   const r = ses.slice(-3).map(s => +s.top.reps || 0).sort((a, b) => a - b), mid = r[r.length >> 1] || 10;
   const [lo, hi] = e.iso ? [10, 15] : [6, 10];
   return mid < lo ? [mid, mid + 3] : mid > hi ? [mid - 2, mid + 2] : [lo, hi];
 }
+function stepOf(e) { // dumbbell racks often go up in 2 kg: use that when this person's own dumbbell weights do
+  if (e.eq !== "dumbbell" || S.unit === "lb") return wStep();
+  const C = coach(); if (!C.cache.has("db")) { const w = [...C.lifts.values()].filter(L => L.e.eq === "dumbbell").flatMap(L => L.ses.map(s => s.kg)).filter(Boolean); C.cache.set("db", w.some(x => x % 2.5) && w.every(x => x % 2 === 0) ? 2 : 2.5) }
+  return C.cache.get("db");
+}
 function stepFrom(kg, dir, e) { // one loadable step up or down, in the unit on screen
-  const big = dir > 0 && e.eq === "barbell" && GROUP_OF[e.m[0]] === "Legs" && kg >= 60 ? 2 : 1, st = wStep(), u = toU(kg) / st;
+  const big = dir > 0 && e.eq === "barbell" && GROUP_OF[e.m[0]] === "Legs" && kg >= 60 ? 2 : 1, st = stepOf(e), u = toU(kg) / st;
   return Math.max(0, fromU((dir > 0 ? Math.floor(u + 1e-6) + big : Math.ceil(u - 1e-6) - 1) * st));
 }
-const lighter = kg => { const st = wStep(); return fromU(Math.floor(toU(kg) * .9 / st + 1e-9) * st) };
+const lighter = (kg, e) => { const st = stepOf(e); return fromU(Math.floor(toU(kg) * .9 / st + 1e-9) * st) };
 function nextMove(name, it, incl) { // what to aim for next, from sessions before today (incl: today counts too, for "next time"): {kind, kg, reps, lo, hi, title, why, stall}
   const L = coach().lifts.get(name); if (!L) return null;
   const ses = L.ses.filter(s => incl || s.k < today()); if (!ses.length) return null;
-  const last = ses[ses.length - 1], [lo, hi] = repRange(L.e, it, ses), st = stallOf(ses), kg = last.kg, body = L.mode === "reps" || !kg;
+  const last = ses[ses.length - 1], [lo, hi, fixed] = repRange(L.e, it, ses), st = stallOf(ses), kg = last.kg, body = L.mode === "reps" || !kg;
   const topSets = last.sets.filter(x => (+x.kg || 0) === kg), low = Math.min(...topSets.map(x => +x.reps || 0)), hit = low >= hi, off = daysAgo(last.k);
   const mk = (kind, w, reps, why) => ({ kind, kg: w, reps, lo, hi, why, stall: st, last, topSets, body, sets: last.sets.length });
   const first = +topSets[0].reps || 0, up1 = () => Math.min(Math.max(hi, first), first + 1); // set 1 aims to beat last time's set 1
   if (body) return st ? mk("stall", kg, first + 1, `No new best in ${st.n} sessions. Add one rep, or one extra set.`) : mk("rep", kg, first + 1, "One more rep than last time.");
-  if (off >= 21) return mk("back", lighter(kg), lo, `${agoLong(last.k).replace(/^./, c => c.toUpperCase())} since this lift. Start about 10% lighter.`);
+  if (off >= 21) return mk("back", lighter(kg, L.e), lo, `${agoLong(last.k).replace(/^./, c => c.toUpperCase())} since this lift. Start about 10% lighter.`);
   if (st) {
     const w = ses.slice(-5), peak = Math.max(...w.map(s => s.kg)), eased = w.some((s, i) => i && s.kg <= Math.max(...w.slice(0, i).map(p => p.kg)) * .93);
     if (kg <= peak * .93) return mk("rebuild", peak, lo, "Lighter session done. Go back to your top weight, fresh.");
     if (hit) return mk("weight", stepFrom(kg, 1, L.e), lo, `Stalled ${st.n} sessions, but you hit ${hi} reps. Add weight.`);
-    if ((st.n >= 4 || st.slipping) && !eased) return mk("deload", lighter(kg), hi, `Stalled ${st.n} sessions. Go 10% lighter once, then build back.`);
+    if ((st.n >= 4 || st.slipping) && !eased) return mk("deload", lighter(kg, L.e), hi, `Stalled ${st.n} sessions. Go 10% lighter once, then build back.`);
     return mk("stall", kg, up1(), `No new best in ${st.n} sessions. Same weight, win one more rep.`);
   }
   if (hit) return mk("weight", stepFrom(kg, 1, L.e), lo, `You hit ${low} reps on every top set. Add weight.`);
+  if (fixed && first < lo - 1) { // the plan asks for more reps than last time's weight allowed: a slightly lighter weight that fits, if there is one
+    const u = stepOf(L.e), w = fromU(Math.floor(toU(last.score / (1 + lo / 30)) / u + 1e-6) * u);
+    if (w < kg - .01 && w >= kg * .75) { const did = Math.max(0, ...last.sets.filter(x => Math.abs((+x.kg || 0) - w) < .01).map(x => +x.reps || 0)); return mk("fit", w, Math.max(lo, Math.min(hi, did + 1)), `This plan works in ${lo}–${hi} reps. This weight fits that.`) }
+    return mk("rep", kg, first + 1, `Same weight. Build up to ${lo} reps, then ${hi}.`);
+  }
   return mk("rep", kg, up1(), first >= hi ? `Same weight. Get every set to ${hi}, then add weight.` : `Same weight, one more rep. Add weight at ${hi}.`);
 }
-function nextSet(e, it, todaySets) { // target for the set about to be done; null when there's nothing useful to say
-  const m = nextMove(e.name, it); if (!m) return null;
+function nextSet(e, it, todaySets, orElse) { // target for the set about to be done; null when there's nothing useful to say (orElse: what to use for a first-timer)
+  const m = nextMove(e.name, it) || (orElse ? orElse(e, it) : null); if (!m) return null;
   const done = work(todaySets || []), n = done.length; if (n >= ((it && +it.sets) || Math.max(m.sets, 3))) return null;
   if (!n) return m;
   const x = done[n - 1], kg = +x.kg || 0, reps = +x.reps || 0;
@@ -163,10 +174,11 @@ function nextSet(e, it, todaySets) { // target for the set about to be done; nul
   if (Math.abs(kg - m.kg) > .01) return Object.assign({}, m, { kind: "hold", kg, reps: Math.max(m.lo, Math.min(m.hi, reps)), why: "Match your last set." });
   const p = (m.kind === "rep" || m.kind === "stall") && m.topSets[n] ? +m.topSets[n].reps : 0;
   if (p) return Object.assign({}, m, { reps: m.body ? p + 1 : Math.min(Math.max(m.hi, p), p + 1), why: `Set ${n + 1} was ${p} reps last time.` });
+  if (m.kind === "first" || reps < m.lo) return Object.assign({}, m, { kind: "hold", reps: Math.max(1, reps), why: "Match your last set." });
   return Object.assign({}, m, { reps: m.kind === "deload" ? m.hi : m.lo, why: m.kind === "deload" ? "Lighter today. Keep it easy." : `Same weight. Stay at ${m.lo} reps or more.` });
 }
 const aim = m => m.body && !m.kg ? `${m.reps} reps` : `${wt(m.kg)} × ${m.reps}`;
-const MOVE_TITLE = { weight: "Add weight", rep: "Add a rep", stall: "Win one more rep", deload: "Go 10% lighter", rebuild: "Back to top weight", back: "Ease back in", ease: "Drop a step", hold: "Hold" };
+const MOVE_TITLE = { weight: "Add weight", rep: "Add a rep", stall: "Win one more rep", deload: "Go 10% lighter", rebuild: "Back to top weight", back: "Ease back in", ease: "Drop a step", hold: "Hold", fit: "Fit the rep range" };
 function stalledLifts() { // current lifts only, worst first
   return [...coach().lifts.values()].map(L => ({ L, st: stallOf(L.ses) })).filter(x => x.st && daysAgo(x.L.ses[x.L.ses.length - 1].k) <= 21)
     .map(x => Object.assign(x, { mv: nextMove(x.L.name, null, !S.live) })).filter(x => x.mv).sort((a, b) => b.L.ses.length * b.st.n - a.L.ses.length * a.st.n);
@@ -203,6 +215,7 @@ const isOff = id => { const k = (UI.coachOff || {})[id]; return !!k && daysAgo(k
 function putOff(id) { UI.coachOff = UI.coachOff || {}; UI.coachOff[id] = today(); saveUI(); dirty() }
 function routineNudges() { // changes to the split, each one tap to accept and undoable; nothing already in a routine is touched
   const out = [], miss = neglected().filter(x => !isOff("mus:" + x.name)), rs = S.routines.filter(r => r.items.length);
+  const P = activePlan(); if (P) { const has = new Set(P.days.flatMap((d, i) => dayOf(P, i).items).map(it => exOf(it.ex).m[0])); for (let i = miss.length - 1; i >= 0; i--) if (miss[i].ms.some(m => has.has(m))) miss.splice(i, 1) } // the plan already covers it
   const covers = ms => rs.find(r => r.items.some(it => { const e = exOf(it.ex); return e.m.length && ms.includes(e.m[0]) }));
   const gapText = x => x.gap == null ? "no direct sets logged yet" : `no direct sets in ${x.gap} days`;
   const loose = miss.filter(x => !covers(x.ms));
@@ -230,6 +243,7 @@ function routineNudges() { // changes to the split, each one tap to accept and u
   return out;
 }
 function weekAction() { // the single most useful thing to do now
+  const plan = planAction(); if (plan) return plan; // a weekly plan decides what's next
   const C = coach(), st = streakInfo(), gap = C.last ? daysAgo(C.last) : 0, nr = nextRoutine();
   const go = nr ? { cta: `Start ${nr.plan ? nr.name.split(" · ")[0] : nr.name}`, run: () => startWorkout(nr.id) } : { cta: "Log an exercise", run: () => switchTab("log", { keep: true }) };
   if (gap >= QUIET_DAYS) return { id: "quiet", title: `${gap} days off. One session restarts it.`, why: nr ? `${nr.name} is next. Your weights are saved, so just start.` : "Pick one lift you know and do three sets.", ...go };
@@ -249,7 +263,7 @@ function weekAction() { // the single most useful thing to do now
 
 // ---------------------------------------------------------------- goal and projection
 const PHYSIQUES = [
-  { id: "vtaper", name: "V-taper", sub: "Shoulders, back and chest", g: ["Shoulders", "Back", "Chest"] },
+  { id: "vtaper", name: "V-taper recomp", sub: "Lose belly fat, build shoulders, back and chest", g: ["Shoulders", "Back", "Chest"] },
   { id: "upper", name: "Bigger chest and arms", sub: "Chest and arms", g: ["Chest", "Arms"] },
   { id: "legs", name: "Stronger legs and core", sub: "Legs and core", g: ["Legs", "Core"] },
   { id: "all", name: "Balanced all over", sub: "All six muscle groups", g: ["Chest", "Back", "Shoulders", "Arms", "Core", "Legs"] }];
@@ -305,7 +319,7 @@ function indexChart(pts, col) { // one line, baseline only, change from the firs
 }
 
 // ---------------------------------------------------------------- Grow (home)
-const prRow = p => `<button class="row" data-prog="${esc(p.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(p.name)}</div><div class="meta num">${esc(setText(p.x, false))} · ${esc(dayLabel(p.k))}</div></div><span class="gain num">${esc(prText(p))}</span>${I.chev}</button>`;
+const prRow = p => `<button class="row" data-prog="${esc(p.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(nick(p.name))}</div><div class="meta num">${esc(setText(p.x, false))} · ${esc(dayLabel(p.k))}</div></div><span class="gain num">${esc(prText(p))}</span>${I.chev}</button>`;
 function bindProg(el) { el.querySelectorAll("[data-prog]").forEach(b => b.onclick = () => push(ExProgressScreen(b.dataset.prog))) }
 function verdict() { // {big, cls, line, more}
   const C = coach(), o = overall(), gap = daysAgo(C.last), areas = GROUPS6().map(areaStatus), up = areas.filter(a => a.st === "improving").length;
@@ -339,7 +353,7 @@ const GrowScreen = {
     s.body.innerHTML = `${installHint()}<h1 class="large">Am I growing?</h1>
       <div class="verdict"><div class="big num ${v.cls || ""}">${v.big}</div><div class="vl">${esc(v.line)}</div><div class="sub num">${esc(v.more)}</div></div>
       ${live}
-      <div class="card action" id="action"><div class="kick">This week's move</div><div class="at">${esc(act.title)}</div><p>${esc(act.why)}</p><button class="btn${S.live ? " ghost" : ""}" id="actgo">${esc(act.cta)}</button>${act.off ? '<button class="link later" id="actoff">Not now</button>' : ""}</div>
+      <div class="card action" id="action"><div class="kick">${act.id === "plan" ? "Your plan" : "This week's move"}</div><div class="at">${esc(act.title)}</div><p>${esc(act.why)}</p><button class="btn${S.live ? " ghost" : ""}" id="actgo">${esc(act.cta)}</button>${act.off ? '<button class="link later" id="actoff">Not now</button>' : ""}</div>
       <div class="sec">Strength by muscle<small>4 weeks</small></div>
       <div class="list" id="areas">${areas.slice().sort((a, b) => (b.st === "improving") - (a.st === "improving") || b.pct - a.pct).map(areaRow).join("")}</div>
       ${neglected().length ? `<button class="link seeprog" id="seebody">See what you're neglecting ${I.chev}</button>` : ""}
@@ -348,17 +362,17 @@ const GrowScreen = {
       <div class="trio">${stat(now.sets, "Sets", delta(now.sets, prev.sets))}${stat(shortNum(now.vol * uf()), `Volume, ${unit()}`, delta(now.vol, prev.vol, 1))}${stat(now.prs.length, "Records", delta(now.prs.length, prev.prs.length))}</div>
       <div class="sec">Wins</div>${wins.length ? `<p class="winline num" id="wins">${esc(wins.join(" · ").replace(/^./, c => c.toUpperCase()))}</p>` : `<p class="sub" id="wins" style="margin:0">No records in the last 7 days yet. One extra rep on any lift counts.</p>`}
       <div class="list">${now.prs.slice(0, 3).map(prRow).join("")}<button class="row" id="recap" style="--indent:14px"><div class="main"><div class="nm">Weekly recap</div><div class="meta">Every record, week by week</div></div>${I.chev}</button></div>
-      ${stalls.length ? `<div class="sec">Stalled lifts<small class="num">${stalls.length}</small></div><div class="list" id="stalls">${stalls.map(x => `<button class="row" data-prog="${esc(x.L.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(x.L.name)}</div><div class="meta wrap num">No new best in ${x.st.n} sessions. ${esc(MOVE_TITLE[x.mv.kind])}: <span class="nw">${esc(aim(x.mv))}</span></div></div>${I.chev}</button>`).join("")}</div>` : ""}
+      ${stalls.length ? `<div class="sec">Stalled lifts<small class="num">${stalls.length}</small></div><div class="list" id="stalls">${stalls.map(x => `<button class="row" data-prog="${esc(x.L.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(nick(x.L.name))}</div><div class="meta wrap num">No new best in ${x.st.n} sessions. ${esc(MOVE_TITLE[x.mv.kind])}: <span class="nw">${esc(aim(x.mv))}</span></div></div>${I.chev}</button>`).join("")}</div>` : ""}
       ${more.length ? `<div class="sec">Tune your routines</div><div class="list" id="tune">${more.map((n, i) => `<div class="row trow" style="--indent:14px"><div class="main"><div class="nm">${esc(n.title)}</div><div class="meta wrap num">${esc(n.why)}</div></div><button class="startpill quiet" data-tune="${i}" aria-label="${esc(n.title)}">Add</button></div>`).join("")}</div>` : ""}
       <div class="sec">Your goal${g ? '<button class="link" id="gedit">Edit</button>' : ""}</div>
       ${g ? `<div id="goalbox"><div class="ghead"><b>${esc(g.def.name)}</b><span class="num">${Math.round(g.done * 100)}%</span></div>${meter(g.done, "Goal progress")}<div class="sub num">${esc(g.eta)}</div><div class="glist">${g.rows.map(r => `<button class="grow2" data-area="${r.g}"><span>${r.g}</span>${meter(r.got, r.g)}<span class="num">Level ${r.a.level.n} of ${Math.floor(r.to + 1e-6)}</span></button>`).join("")}</div></div>`
         : `<div class="list"><button class="row" id="gset" style="--indent:14px"><div class="main"><div class="nm">Choose a physique goal</div><div class="meta wrap">Every record then moves a progress bar toward it</div></div>${I.chev}</button></div>`}
-      <div class="sec">In 3 months<small>${esc(shortDate(addDays(today(), 91)))}</small></div>
-      <div id="proj">${up.length ? `<div class="list">${up.map(p => `<button class="row" data-prog="${esc(p.L.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(p.L.name)}</div><div class="meta num">Est. 1RM ${wt(r1(p.now))} now</div></div><span class="rt num"><b>${fmt(Math.round(toU(p.to)))} ${unit()}</b><small>${pctText(p.gain)}</small></span>${I.chev}</button>`).join("")}</div><p class="cap">If you keep your current pace. Gains slow down, so this assumes 70% of it. An estimate, not a promise.</p>`
+      ${recompHTML()}<div class="sec">In 3 months<small>${esc(shortDate(addDays(today(), 91)))}</small></div>
+      <div id="proj">${recompProjection()}${up.length ? `<div class="list">${up.map(p => `<button class="row" data-prog="${esc(p.L.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(nick(p.L.name))}</div><div class="meta num">Est. 1RM ${wt(r1(p.now))} now</div></div><span class="rt num"><b>${fmt(Math.round(toU(p.to)))} ${unit()}</b><small>${pctText(p.gain)}</small></span>${I.chev}</button>`).join("")}</div><p class="cap">If you keep your current pace. Gains slow down, so this assumes 70% of it. An estimate, not a promise.</p>`
         : `<p class="sub" style="margin:0">${proj.length ? "At your current pace, about where you are now. Break one stall and this changes." : "Log a lift 4 times over 3 weeks and this shows where you're heading."}</p>`}</div>
       <div class="list" style="margin-top:24px"><button class="row" id="charts" style="--indent:14px"><div class="main"><div class="nm">Charts and lifts</div><div class="meta">Weekly volume, every lift, best sets</div></div>${I.chev}</button></div>
       <p class="foot">1RM is the most you could lift once, estimated from weight and reps.</p>`;
-    bindTop(); bindAreas(s.body); bindProg(s.body);
+    bindTop(); bindRecomp(s.body); bindAreas(s.body); bindProg(s.body);
     q("#actgo").onclick = act.run; if (q("#actoff")) q("#actoff").onclick = () => { haptic(5); putOff(act.id); toast("Put away for two weeks", ["Undo", () => { delete UI.coachOff[act.id]; saveUI(); dirty() }]) };
     s.body.querySelectorAll("[data-tune]").forEach(b => b.onclick = () => more[+b.dataset.tune].run());
     q("#streak").onclick = goalsSheet; q("#recap").onclick = () => push(RecapScreen()); q("#charts").onclick = () => push(ChartsScreen());
@@ -376,7 +390,7 @@ function areaPanel(key) { // shared by the group screen and the muscle screen
   return `<div class="statline">${stDot(a.st)}<b>${esc(a.label)}</b>${a.st !== "new" && a.st !== "untrained" ? `<span class="mute num">${pctText(a.pct)} over ${a.wks} weeks</span>` : ""}</div>
     ${show ? `<div class="chartbox">${indexChart(pts, col)}<div class="cap">Average change in est. 1RM across your ${esc(key.toLowerCase())} lifts.</div></div>` : `<p class="sub">Repeat these lifts for two weeks and the trend shows here.</p>`}
     <div class="lvl"><div class="ghead"><b class="num">Level ${lv.n}</b><span class="mute num">${Math.round(lv.to * 100)}% to level ${lv.n + 1}</span></div>${meter(lv.to, "Progress to next level")}<div class="cap">Each level is 2.5% stronger than your first weeks. Levels never drop.</div></div>
-    <div class="sec">Lifts that count<small>est. 1RM</small></div><div class="list">${lifts.map(L => { const t = trendOf([L]), f = L.ses[L.ses.length - 1], st = stallOf(L.ses); return `<button class="row" data-prog="${esc(L.name)}">${thumbHTML(L.e)}<div class="main"><div class="nm">${esc(L.name)}</div><div class="meta num">${L.mode === "kg" ? wt(r1(f.score)) : f.score + " reps"}${st ? ` · Stalled ${st.n} sessions` : ""}</div></div>${t.st === "new" ? "" : `<span class="pc num s-${t.st}">${pctText(t.pct)}</span>`}${I.chev}</button>` }).join("")}</div>`;
+    <div class="sec">Lifts that count<small>est. 1RM</small></div><div class="list">${lifts.map(L => { const t = trendOf([L]), f = L.ses[L.ses.length - 1], st = stallOf(L.ses); return `<button class="row" data-prog="${esc(L.name)}">${thumbHTML(L.e)}<div class="main"><div class="nm">${esc(nick(L.name))}</div><div class="meta num">${L.mode === "kg" ? wt(r1(f.score)) : f.score + " reps"}${st ? ` · Stalled ${st.n} sessions` : ""}</div></div>${t.st === "new" ? "" : `<span class="pc num s-${t.st}">${pctText(t.pct)}</span>`}${I.chev}</button>` }).join("")}</div>`;
 }
 function AreaScreen(key) {
   if (!MUSCLES[key]) return MuscleScreen(key);
@@ -402,7 +416,8 @@ function bodyGrowth() { // {figure class painter, head, key, attention list} for
 const HATCHED = svg => HATCH + svg.replace(/data-m="([^"]+)"/g, (a, m) => { const x = areaStatus(m); return `${a} class="s-${x.st}" aria-label="${m}: ${esc(x.label)}"` });
 function targetCard(s, e, sets) { // "Aim for" line in the logger, one tap to fill
   const el = s.body.querySelector("#targetslot"); if (!el) return;
-  const it = s.def.session && S.live ? S.live.q[S.live.cur] : null, m = isTimed(e) || s.wu ? null : nextSet(e, it && it.ex === e.name ? it : null, sets);
+  const it = s.def.session && S.live ? S.live.q[S.live.cur] : null, coached = it && S.live.coach && it.ex === e.name; if (coached) sets = liveSets(e.name);
+  const m = isTimed(e) || s.wu ? null : coached ? guide(e, it, sets) : nextSet(e, it && it.ex === e.name ? it : null, sets);
   if (!m) { el.innerHTML = ""; return }
   const n = work(sets).length + 1, same = () => Math.abs((+s.vals.kg || 0) - m.kg) < .01 && +s.vals.reps === m.reps;
   el.innerHTML = `<button class="target${m.stall && n === 1 ? " stalled" : ""}" id="target" aria-label="Fill set ${n} target ${esc(aim(m))}"><div class="main"><div class="kick">${m.stall && n === 1 ? "Stalled · " : ""}Set ${n} target</div><div class="t num">${esc(aim(m))}</div><div class="why num">${esc(m.why)}</div></div><span class="use"></span></button>`;

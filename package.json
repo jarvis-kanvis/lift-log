@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build:data": "python3 tools/build_data.py",
-    "test": "node tests/coach.mjs webkit && node tests/coach.mjs msedge-desktop && node tests/e2e.mjs webkit && node tests/e2e.mjs msedge"
+    "test": "node tests/plan.mjs webkit && node tests/plan.mjs msedge-desktop && node tests/coach.mjs webkit && node tests/coach.mjs msedge-desktop && node tests/e2e.mjs webkit && node tests/e2e.mjs msedge"
   },
   "devDependencies": {
     "playwright": "1.65.2"

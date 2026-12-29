@@ -151,7 +151,7 @@ async function stateCases() {
   x = await open(mini([[3, "Bench press", [60, 8]], [1, "Squat", [80, 5]]])); ok(/Building your baseline/.test(await x.text()) && !/[+−]\d+%/.test(await x.vis(".verdict").innerText()), "two workouts: says it's too early, invents no trend"); await x.ctx.close();
   const d = seed(), cut = Object.fromEntries(Object.entries(d.log).filter(([k]) => k < key(8))); d.log = cut; d.sessions = d.sessions.filter(s => s.k < key(8));
   x = await open(d); const a = await x.vis("#action").innerText(); ok(/9 days off\. One session restarts it/.test(a) && /Start (Leg|Pull) day/.test(a), "gone quiet: " + a.split("\n")[1]); await x.ctx.close();
-  x = await open(mini([[21, "Bench press", [60, 8]], [14, "Bench press", [60, 8]], [9, "Bench press", [60, 8]], [2, "Bench press", [60, 9]]]));
+  x = await open(mini([[21, "Bench press", [60, 8]], [14, "Bench press", [60, 8]], [9, "Bench press", [60, 8]], [2, "Bench press", [60, 9]]], { plan: { id: "" } })); // no weekly plan: the plan would already cover these
   const n = await x.page.evaluate(() => { const n = routineNudges()[0]; return { kind: n.kind, cta: n.cta, names: n.names } }); ok(n.kind === "split" && n.names.includes("Back"), "no routines, most muscles missing → offers a catch-up day " + JSON.stringify(n.names));
   await x.page.evaluate(() => routineNudges()[0].run()); const r = (await x.st()).routines; ok(r.length === 1 && r[0].items.length >= 3 && r[0].items.every(i => i.sets === 3 && i.reps), "catch-up day created: " + r[0].items.map(i => i.ex).join(", ")); await x.ctx.close();
   const slip = mini([[35, "Bench press", [80, 8]], [28, "Bench press", [80, 8]], [21, "Bench press", [75, 8]], [14, "Bench press", [70, 8]], [8, "Bench press", [70, 7]], [2, "Bench press", [70, 7]]]);

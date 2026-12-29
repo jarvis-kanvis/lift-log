@@ -218,7 +218,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(/3\s*\/12/.test(legend.replace(/\n/g, " ")) && /20\s*\/20 min/.test(legend.replace(/\n/g, " ")), "Today rings: 3/12 sets, 20/20 min cardio");
   const ringOff = await page.evaluate(() => +document.querySelector('.stack.on [data-ring=today] .ring-fg[data-k=cardio]').getAttribute("stroke-dashoffset"));
   ok(ringOff < 0.5, "cardio ring closed");
-  ok(await vis(".list [data-ex]").count() === 2, "today's workout lists both exercises");
+  ok(await vis(".list:not(#rxlist) [data-ex]").count() === 2, "today's workout lists both exercises");
 
   // ---- layout: tap targets & nothing under the tab bar
   for (const t of ["grow", "today", "log", "body", "history"]) {
@@ -457,7 +457,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await vis("[data-addplan]").count() === 0, "Today stops offering the plan once added");
   // adding again changes nothing
   await vis("#rall").click(); await page.waitForTimeout(450);
-  ok(await vis("[data-addplan]").count() === 0 && /Added/.test(await vis(".padded").innerText()), "Routines shows the plan as added");
+  ok(await vis("[data-addplan]").count() === 0 && /Added/.test(await vis('.rrow:has([data-plan="greek-god-3-jan"]) .padded').innerText()), "Routines shows the plan as added");
   await page.evaluate(() => { addPlan(PLANS[0]); addPlan(PLANS[0]) }); await page.waitForTimeout(200);
   ok(same((await st()).routines, s.routines), "adding again doesn't duplicate");
   // the routine screen, editing a range
