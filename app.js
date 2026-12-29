@@ -1,7 +1,7 @@
 "use strict";
 /* Lift Log v6: single-page PWA. Data lives in localStorage "liftlog.v1" (shape kept from v1; v4 adds routines, sessions, live;
    v5 adds the optional physique goal; v6 the optional plan, body and habits). Trends, records and coaching live in coach.js,
-   the weekly plan and recomp in plan.js, the private sync in sync.js. */
+   the weekly plan and recomp in plan.js, the sync to your own computer in sync.js. */
 
 // ---------------------------------------------------------------- data model
 const MUSCLES = {

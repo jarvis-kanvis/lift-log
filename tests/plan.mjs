@@ -5,8 +5,8 @@ import http from "node:http"; import fs from "node:fs"; import os from "node:os"
 import { at, dk, seedPlan } from "./seed-plan.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), engine = process.argv[2] || "webkit";
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".jpg": "image/jpeg" };
-const server = http.createServer((req, res) => { let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.endsWith("/")) p += "index.html"; const f = path.join(ROOT, p); if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return } res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); fs.createReadStream(f).pipe(res) }).listen(0);
-const BASE = `http://localhost:${server.address().port}/`;
+const server = http.createServer((req, res) => { if (req.url.startsWith("/sync-endpoint.json")) { res.writeHead(pointer ? 200 : 404, { "content-type": "application/json" }); return res.end(pointer ? JSON.stringify({ url: pointer }) : "") } let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.endsWith("/")) p += "index.html"; const f = path.join(ROOT, p); if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return } res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); fs.createReadStream(f).pipe(res) }).listen(0);
+const BASE = `http://localhost:${server.address().port}/`; let pointer = null; // what sync-endpoint.json says
 let fails = 0, passes = 0; const ok = (c, m) => { c ? passes++ : fails++; console.log(`  ${c ? "✓" : "✗"} ${m}`) };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), canon = x => Array.isArray(x) ? x.map(canon) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map(k => [k, canon(x[k])])) : x, eq = (a, b) => same(canon(a), canon(b));
 const [type, opts, launch] = engine === "webkit" ? [webkit, devices["iPhone 15"], {}] : engine === "msedge-mobile" ? [chromium, devices["Pixel 7"], { channel: "msedge" }] : [chromium, { viewport: { width: 1280, height: 860 } }, { channel: "msedge" }];
@@ -163,11 +163,11 @@ async function syncCases() {
   const up = async () => { proc = spawn("/usr/bin/python3", [path.join(ROOT, "tools/sync/receiver.py")], { env: { ...process.env, GYM_SYNC_DIR: dir, GYM_SYNC_PORT: String(port), GYM_SYNC_ORIGINS: BASE.slice(0, -1) }, stdio: "ignore" }); for (let i = 0; i < 60; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/health`)).ok) return } catch (e) { } await new Promise(r => setTimeout(r, 100)) } throw Error("receiver didn't start") };
   const down = () => new Promise(r => { proc.once("exit", r); proc.kill() }), read = () => JSON.parse(fs.readFileSync(latest)), until = async f => { for (let i = 0; i < 60; i++) { if (await f()) return true; await new Promise(r => setTimeout(r, 120)) } return false };
   try {
-    await up(); const src = seedPlan({ 0: 0 }), x = await open(src, at(1), { quiet: true }), { page, vis, w, st } = x, ui = () => page.evaluate(() => JSON.parse(localStorage.getItem("liftlog.ui") || "{}")); let sent = 0; page.on("request", r => { if (r.url() === url && r.method() === "POST") sent++ });
+    pointer = url; await up(); const src = seedPlan({ 0: 0 }), x = await open(src, at(1), { quiet: true }), { page, vis, w, st } = x, ui = () => page.evaluate(() => JSON.parse(localStorage.getItem("liftlog.ui") || "{}")); let sent = 0; page.on("request", r => { if (r.url() === url && r.method() === "POST") sent++ });
     await page.evaluate(() => { S.fav = ["Squat"]; save() }); await w(2900); ok(sent === 0 && !fs.existsSync(latest), "off by default: nothing is sent");
     await x.tab("history"); ok(/Off/.test(await vis("#syncb").innerText()), "History shows Coach sync: Off"); await vis("#syncb").click(); await w(400); await x.check("Coach sync");
     await vis("#sycode").fill("LL1.nonsense"); await vis("#sycode").blur(); ok(/incomplete/.test(await vis("#syerr").innerText()), "a broken setup code is explained");
-    await vis("#sycode").fill("LL1." + Buffer.from(JSON.stringify({ u: url, s: secret })).toString("base64url"));
+    await vis("#sycode").fill("LL1." + Buffer.from(JSON.stringify({ u: "https://old.example.ts.net:8443/push", s: secret })).toString("base64url"));
     ok(await until(() => fs.existsSync(latest)) && eq(read(), await st()), "pasting the setup code turns it on and the full log lands on the Mac mini");
     await w(200); ok(/Sent just now/.test(await vis("[data-syncstat]").innerText()), "status: " + (await vis("[data-syncstat]").innerText()).split("\n")[0]);
     ok(!fs.readFileSync(latest, "utf8").includes(secret) && !JSON.stringify(await st()).includes(secret), "the secret is in neither the log nor the push");
@@ -175,6 +175,12 @@ async function syncCases() {
     ok(await until(() => (read().log[D(1)] || [{ sets: [] }])[0].sets.length === 2) && eq(read(), await st()) && sent - n0 === 1, "logging two sets sends one push with both"); ok(fs.readdirSync(path.join(dir, "history")).length === 2, "history keeps every version");
     await down(); await vis("#logbtn").click(); ok(await until(async () => (await ui()).sync.err === "reach") && (await ui()).sync.pending === 1 && (await st()).log[D(1)][0].sets.length === 3, "Mac mini unreachable: the set is saved on the phone and stays pending");
     await up(); await page.evaluate(() => dispatchEvent(new Event("online"))); ok(await until(() => read().log[D(1)][0].sets.length === 3) && await until(async () => !(await ui()).sync.pending), "back online: it's sent without a tap");
+    const hits = async () => { const n = sent; const r = await page.evaluate(() => syncNow()); return [r.ok ? "ok" : r.err, sent - n] };
+    pointer = "https://evil.example/push"; ok(same(await hits(), ["ok", 1]), "a pointer to anywhere but the tunnel is ignored; the last good address is used");
+    pointer = null; ok(same(await hits(), ["ok", 1]), "pointer missing: the last good address is used");
+    await page.evaluate(() => { UI.sync.ep = "http://127.0.0.1:9/push" }); ok(same(await hits(), ["reach", 0]), "old address dead: not sent, stays pending");
+    pointer = url; ok(same(await hits(), ["ok", 1]) && !(await ui()).sync.pending, "the pointer moves to a new address: the app follows it by itself");
+    await page.evaluate(() => { UI.sync.url = "https://old.example.ts.net:8443/push"; delete UI.sync.ep; saveUI() }); await page.reload(); await page.waitForSelector(".tabbar"); ok(same(await hits(), ["ok", 1]) && !("url" in (await ui()).sync), "a phone set up on v6.0 moves over without a tap");
     const n1 = sent; await page.clock.setFixedTime(at(2)); await page.reload(); ok(await until(() => sent > n1), "opening the app the next day sends again, even with nothing new");
     await page.waitForSelector(".tabbar"); await page.evaluate(() => { UI.sync.secret = "wrong"; saveUI(); return syncNow() }); ok((await ui()).sync.err === "secret", "a wrong secret is refused and said so");
     const post = (h, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...h }, body }).then(async r => [r.status, await r.json()]), good = { "x-coach-secret": secret }, before = fs.readFileSync(latest, "utf8");

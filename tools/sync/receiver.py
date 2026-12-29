@@ -7,7 +7,7 @@
   <dir>/name                     optional: the <name> above (default "log")
   <dir>/secret                   shared secret (mode 600), created by install.sh
 
-Listens on 127.0.0.1 only; a private HTTPS tunnel (Tailscale Serve) sits in front. Every push needs the X-Coach-Secret header."""
+Listens on 127.0.0.1 only; tunnel.py puts a public HTTPS address in front. Every push needs the X-Coach-Secret header."""
 import hmac, json, os, sys, tempfile, threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(204)
 
     def do_GET(self):  # tells you it's up, and nothing about the log
-        self.reply(200, {"ok": True, "service": "gym-sync"}) if self.path == "/health" else self.reply(404, {"ok": False})
+        self.reply(200, {"ok": True, "service": "gym-sync"}) if self.path in ("/health", "/ping") else self.reply(404, {"ok": False})
 
     def do_POST(self):
         want = secret()
