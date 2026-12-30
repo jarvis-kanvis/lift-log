@@ -86,7 +86,7 @@ body.notabs .tabbar{transform:translateY(100%)}
 
 /* tab bar */
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;height:var(--tb);padding-bottom:var(--sab);display:flex;justify-content:center;
-  background:var(--bg);border-top:.5px solid var(--line)}
+  background:var(--s1);border-top:.5px solid var(--line)}
 .tabbar .in{display:flex;width:100%;max-width:600px}
 .tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--mu);font-size:10.5px;font-weight:500;min-height:48px}
 .tabbar button svg{width:26px;height:26px;transition:transform .2s var(--ease)}
@@ -496,7 +496,7 @@ h1,h2,h3{text-wrap:balance}
 .btn svg{width:20px;height:20px}
 .dock{background:var(--bg);border-top:1px solid var(--line);padding:10px 20px calc(var(--tb) + 8px)}
 .screen.notab .dock{padding-bottom:calc(var(--sab) + 12px)}
-.tabbar{background:var(--bg);border-top:1px solid var(--line)}
+.tabbar{background:var(--s1);border-top:1px solid var(--line);box-shadow:0 -1px 10px rgba(0,0,0,.06)}
 .tabbar button{font-size:12px;font-weight:600;color:var(--mu);gap:3px}
 .tabbar button.on{color:var(--tx)}.tabbar button.on svg{color:var(--acc)}
 .sheet{padding:22px 24px calc(20px + var(--sab));border-radius:26px 26px 0 0}

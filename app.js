@@ -22,7 +22,7 @@ const EQUIP_LABEL = { barbell: "Barbell", "ez bar": "EZ bar", dumbbell: "Dumbbel
   none: "No equipment", kettlebell: "Kettlebell", bands: "Bands", other: "Other", ball: "Exercise ball", "med ball": "Medicine ball", "foam roller": "Foam roller" };
 const IMG_CDN = "https://cdn.jsdelivr.net/gh/yuhonas/free-exercise-db@main/exercises/";
 
-const APP_V = "7.0.0", DATA_V = 4;
+const APP_V = "7.0.1", DATA_V = 4;
 const KEY = "liftlog.v1", UIKEY = "liftlog.ui";
 // Safety copies, never sent anywhere: the last good log (refreshed on every open), the log as it was before v7, and anything that couldn't be read.
 const BAK = "liftlog.v1.backup", OLD = "liftlog.v1.before-v7", BAD = "liftlog.v1.unreadable";
