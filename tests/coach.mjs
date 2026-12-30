@@ -5,7 +5,7 @@ import http from "node:http"; import fs from "node:fs"; import path from "node:p
 import { NOW, key, seed } from "./seed-coach.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), engine = process.argv[2] || "webkit";
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".jpg": "image/jpeg" };
-const server = http.createServer((req, res) => { let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.endsWith("/")) p += "index.html"; const f = path.join(ROOT, p); if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return } res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); fs.createReadStream(f).pipe(res) }).listen(0);
+const server = http.createServer((req, res) => { let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.endsWith("/")) p += "index.html"; const f = path.join(ROOT, p); if (!f.startsWith(ROOT) || (f.endsWith("sync-endpoint.json") || !fs.existsSync(f)) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return } res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); fs.createReadStream(f).pipe(res) }).listen(0);
 const BASE = `http://localhost:${server.address().port}/`;
 let fails = 0, passes = 0; const ok = (c, m) => { c ? passes++ : fails++; console.log(`  ${c ? "✓" : "✗"} ${m}`) };
 const near = (a, b, e = .06) => Math.abs(a - b) <= e, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -81,17 +81,19 @@ async function moveCases() { // next-set rules on small histories
   await ctx.close();
 }
 
+const NAV = { grow: ["progress"], progress: ["progress"], coach: ["coach"], you: ["you"], today: ["path"], path: ["path"], log: ["you", "#ylib"], body: ["progress", "#seebody"], history: ["you", "#yhist"], routines: ["you", "#yrout"], week: ["you", "#yweek"], settings: ["path", "#hgear"], charts: ["progress", "#charts"], journey: ["progress", "#journey"], measure: ["progress", "#measure"], day: ["you", "#goals"], sync: ["coach", "#syncb"] };
+const goTo = async (page, t) => { const [tb, id] = NAV[t]; await page.evaluate(() => Object.keys(stacks).forEach(popToRoot)); await page.click(`.tabbar [data-t=${tb}]`); await page.waitForTimeout(350); if (id) { await page.locator(`.stack.on .screen:last-child ${id}`).click(); await page.waitForTimeout(450) } }; // where each v6 screen lives now
 async function uiCases() {
   const { ctx, page, vis, w, st, text, small, wide } = await open(seed());
   const check = async n => { const a = await small(), b = await wide(); ok(!a.length && !b.length, `${n}: buttons ≥ 44 pt, nothing overflows ${a.length || b.length ? JSON.stringify([a.slice(0, 3), b.slice(0, 3)]) : ""}`) };
-  let t = await text();
+  const go = n => goTo(page, n); await go("grow"); let t = await text();
   ok(/Yes\. You're stronger over 4 weeks/.test(t) && /^\+\d+%$/.test(await vis(".verdict .big").innerText()), "Grow answers the question: " + await vis(".verdict .big").innerText());
-  ok(/Do Leg day next/.test(await vis("#action").innerText()) && await vis("#actgo").count() === 1, "one action for the week");
   ok(await vis("#areas [data-area]").count() === 6 && /Improving/.test(t) && /Flat \d+ weeks/.test(t) && /Untrained 26 days/.test(t), "six groups with trend labels");
-  ok(/1 of 2 training days/.test(t.replace(/\s+/g, " ")) && /2 new records/.test(t) && /Bench press/.test(t), "adherence, streak and wins");
+  ok(await vis("#wins [data-prog]").count() === 2 && /Bench press/.test(await vis("#wins").innerText()), "last 7 days, with both new records"); await check("Progress");
+  await go("coach"); ok(/Do Leg day next/.test(await vis("#action").innerText()) && await vis("#actgo").count() === 1, "Coach: one fix for the week");
   ok(await vis("#stalls [data-prog]").count() >= 1 && /Barbell row/.test(await vis("#stalls").innerText()), "stalled lifts with a concrete move");
-  ok(/In 3 months/.test(t) && /Bench press/.test(await vis("#proj").innerText()), "projection");
-  await check("Grow");
+  await check("Coach"); await go("journey"); t = await text(); ok(/In 3 months/.test(t) && /Bench press/.test(await vis("#proj").innerText()), "projection");
+  await check("V-taper"); await go("coach");
   // one tap to accept, undo, existing items untouched
   const before = (await st()).routines;
   ok(await vis("#tune [data-tune]").count() >= 1 && /Calf raise/.test(await vis("#tune").innerText()), "suggests Calf raise for untrained calves");
@@ -104,23 +106,24 @@ async function uiCases() {
   ok(!/Do Leg day next/.test(await vis("#action").innerText()), "Not now moves on to: " + await vis("#action .at").innerText());
   await page.click(".toast button"); await w(200); ok(/Do Leg day next/.test(await vis("#action").innerText()), "and can be undone");
   // goal
-  await vis("#gset").click(); await w(350);
+  await go("journey"); await vis("#gset").click(); await w(350);
   ok(await page.locator(".sheet [role=radio]").count() === 7 && await page.locator('.sheet [aria-checked="true"]').count() === 2, "goal sheet: pick a focus and how far");
   await page.click('.sheet [data-p="upper"]'); await page.click('.sheet [data-up="3"]'); await page.click("#psave"); await w(400);
   let s = await st();
   ok(s.physique.id === "upper" && s.physique.up === 3 && s.physique.from.Chest > 5 && same(s.log, seed().log), "goal saved beside the log, log untouched");
   ok(/Bigger chest and arms/.test(await vis("#goalbox").innerText()) && await vis("#goalbox .meter").count() === 3 && /0%/.test(await vis("#goalbox .ghead").innerText()), "goal starts at 0% from today's level");
-  await check("Grow with goal");
+  await check("V-taper with goal");
   // trend screens
+  await go("grow");
   await vis('#areas [data-area="Chest"]').click(); await w(400); t = await text();
   ok(/Improving/.test(t) && /Level \d+/.test(t) && await vis("svg.chart").count() === 1 && /Bench press/.test(t), "Chest: trend line, level, lifts that count"); await check("Chest");
   await vis('[data-prog="Bench press"]').click(); await w(400); t = await text();
   ok(/Next time\s*72\.5 kg × 10/.test(t) && /In 3 months at this pace/.test(t), "lift screen: next time and where it's heading"); await check("Lift");
   await vis(".back").click(); await w(400); await vis(".back").click(); await w(400);
   // recap
-  await vis("#recap").click(); await w(400); t = await text(); ok(/This week/.test(t) && /Last week/.test(t) && /records?/.test(t), "weekly recap by week"); await check("Recap"); await vis(".back").click(); await w(400);
+  await go("charts"); await vis("#recap").click(); await w(400); t = await text(); ok(/This week/.test(t) && /Last week/.test(t) && /records?/.test(t), "weekly recap by week"); await check("Recap"); await vis(".back").click(); await w(400);
   // body map
-  await vis("#seebody").click(); await w(400); t = await text();
+  await go("grow"); await vis("#seebody").click(); await w(400); t = await text();
   const cls = m => vis(`svg [data-m="${m}"]`).first().getAttribute("class");
   ok(await cls("Mid chest") === "s-improving" && await cls("Quads") === "s-untrained" && await cls("Calves") === "s-untrained" && await cls("Lats") === "s-flat", "body map coloured by status");
   ok(/Needs attention/.test(t) && /Calves/.test(await vis("#need").innerText()), "what's neglected is listed first"); await check("Body");
@@ -138,24 +141,24 @@ async function uiCases() {
   await check("Logger"); await vis(".back").click(); await w(400);
   await page.evaluate(() => openLogger("Barbell row")); await w(450);
   ok(/Stalled · Set 1 target/.test(await vis("#target").innerText()) && /52\.5 kg × 10/.test(await vis("#target").innerText()), "stalled lift: alert and move in the logger"); await vis(".back").click(); await w(400);
-  await page.click(".tabbar [data-t=grow]"); await w(400);
-  ok(/3 new records|3\s*Records/i.test((await text()).replace(/\n/g, " ")), "the new record shows up in this week's wins");
+  await go("grow");
+  ok(/3\s*Records/i.test((await text()).replace(/\n/g, " ")), "the new record shows up in this week's wins");
   // start the week's move
-  await vis("#actgo").click(); await w(600);
+  await go("coach"); await vis("#actgo").click(); await w(600);
   ok((await st()).live.rid === "rC" && /Squat/.test(await text()), "the action starts Leg day");
   await ctx.close();
 }
 
 async function stateCases() {
-  let x = await open(null); ok(/Log your first workout to find out/.test(await x.text()) && await x.vis("#go").count() === 1, "new user: one clear first step"); ok(!(await x.small()).length, "empty state buttons ≥ 44 pt"); await x.ctx.close();
-  x = await open(mini([[3, "Bench press", [60, 8]], [1, "Squat", [80, 5]]])); ok(/Building your baseline/.test(await x.text()) && !/[+−]\d+%/.test(await x.vis(".verdict").innerText()), "two workouts: says it's too early, invents no trend"); await x.ctx.close();
+  let x = await open(null); await goTo(x.page, "grow"); ok(/Log your first workout to find out/.test(await x.text()) && await x.vis("#go").count() === 1, "new user: one clear first step"); ok(!(await x.small()).length, "empty state buttons ≥ 44 pt"); await x.ctx.close();
+  x = await open(mini([[3, "Bench press", [60, 8]], [1, "Squat", [80, 5]]])); await goTo(x.page, "grow"); ok(/Building your baseline/.test(await x.text()) && !/[+−]\d+%/.test(await x.vis(".verdict").innerText()), "two workouts: says it's too early, invents no trend"); await x.ctx.close();
   const d = seed(), cut = Object.fromEntries(Object.entries(d.log).filter(([k]) => k < key(8))); d.log = cut; d.sessions = d.sessions.filter(s => s.k < key(8));
-  x = await open(d); const a = await x.vis("#action").innerText(); ok(/9 days off\. One session restarts it/.test(a) && /Start (Leg|Pull) day/.test(a), "gone quiet: " + a.split("\n")[1]); await x.ctx.close();
+  x = await open(d); await goTo(x.page, "coach"); const a = await x.vis("#action").innerText(); ok(/9 days off\. One session restarts it/.test(a) && /Start (Leg|Pull) day/.test(a), "gone quiet: " + a.split("\n")[1]); await x.ctx.close();
   x = await open(mini([[21, "Bench press", [60, 8]], [14, "Bench press", [60, 8]], [9, "Bench press", [60, 8]], [2, "Bench press", [60, 9]]], { plan: { id: "" } })); // no weekly plan: the plan would already cover these
   const n = await x.page.evaluate(() => { const n = routineNudges()[0]; return { kind: n.kind, cta: n.cta, names: n.names } }); ok(n.kind === "split" && n.names.includes("Back"), "no routines, most muscles missing → offers a catch-up day " + JSON.stringify(n.names));
   await x.page.evaluate(() => routineNudges()[0].run()); const r = (await x.st()).routines; ok(r.length === 1 && r[0].items.length >= 3 && r[0].items.every(i => i.sets === 3 && i.reps), "catch-up day created: " + r[0].items.map(i => i.ex).join(", ")); await x.ctx.close();
   const slip = mini([[35, "Bench press", [80, 8]], [28, "Bench press", [80, 8]], [21, "Bench press", [75, 8]], [14, "Bench press", [70, 8]], [8, "Bench press", [70, 7]], [2, "Bench press", [70, 7]]]);
-  x = await open(slip); ok(/slipped/.test(await x.text()) && await x.page.evaluate(() => areaStatus("Chest").st) === "declining", "losing strength is said plainly"); await x.ctx.close();
+  x = await open(slip); await goTo(x.page, "grow"); ok(/slipped/.test(await x.text()) && await x.page.evaluate(() => areaStatus("Chest").st) === "declining", "losing strength is said plainly"); await x.ctx.close();
 }
 const results = await Promise.allSettled([engineCases(), moveCases(), uiCases(), stateCases()]);
 results.forEach(r => { if (r.status === "rejected") { fails++; console.log("  ✗ crashed: " + (r.reason.stack || r.reason)) } });

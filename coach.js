@@ -242,10 +242,9 @@ function routineNudges() { // changes to the split, each one tap to accept and u
   }
   return out;
 }
-function weekAction() { // the single most useful thing to do now
-  const plan = planAction(); if (plan) return plan; // a weekly plan decides what's next
+function weekAction() { // the single most useful thing to do now, for someone without a weekly plan (coachFix in path.js covers the rest)
   const C = coach(), st = streakInfo(), gap = C.last ? daysAgo(C.last) : 0, nr = nextRoutine();
-  const go = nr ? { cta: `Start ${nr.plan ? nr.name.split(" · ")[0] : nr.name}`, run: () => startWorkout(nr.id) } : { cta: "Log an exercise", run: () => switchTab("log", { keep: true }) };
+  const go = nr ? { cta: `Start ${nr.plan ? nr.name.split(" · ")[0] : nr.name}`, run: () => startWorkout(nr.id) } : { cta: "Log an exercise", run: () => openLibrary() };
   if (gap >= QUIET_DAYS) return { id: "quiet", title: `${gap} days off. One session restarts it.`, why: nr ? `${nr.name} is next. Your weights are saved, so just start.` : "Pick one lift you know and do three sets.", ...go };
   const left = st.goal - st.thisWeek, days = 7 - dayDiff(today(), st.w0) - (st.days.has(today()) ? 1 : 0);
   if (left > 0 && days > 0 && left >= days) return { id: "risk", title: left === 1 ? "One session saves your week" : `${left} sessions, ${days} days left`, why: `You're at ${st.thisWeek} of ${st.goal} training days${st.n ? ` and on a ${st.n}-week streak` : ""}.`, ...go };
@@ -304,22 +303,22 @@ function projectLift(L) { // straight line through the last 8 weeks, slowed by T
 function projections() { return [...coach().lifts.values()].map(projectLift).filter(Boolean).sort((a, b) => b.L.ses.length * (b.L.e.iso ? 1 : 3) - a.L.ses.length * (a.L.e.iso ? 1 : 3)) }
 
 // ---------------------------------------------------------------- drawing
-const ST_COL = { improving: "var(--lime)", flat: "#8b909c", declining: "var(--warn)", untrained: "url(#hatch)", new: "#45454d" };
-const HATCH = '<defs><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#1b1b1e"/><rect width="1.5" height="4" fill="#ff9a3d"/></pattern></defs>';
+const ST_COL = { improving: "var(--fill)", flat: "var(--steel)", declining: "var(--warn)", untrained: "url(#hatch)", new: "var(--s3)" };
+const HATCH = '<defs><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="var(--s1)"/><rect width="1.5" height="4" fill="var(--warn)"/></pattern></defs>';
 const stDot = st => `<i class="sdot s-${st}"></i>`;
 const pctHTML = a => a.st === "new" || a.st === "untrained" ? "" : `<span class="pc num s-${a.st}">${pctText(a.pct)}</span>`;
-const sparkOf = a => { const v = a.pts.slice(-9).map(p => p.v); return v.length > 2 ? sparkSVG(v).replace('class="spark"', 'class="spark sm"').replace(/var\(--lime\)/g, a.st === "untrained" ? "#8b909c" : ST_COL[a.st] || "#8b909c") : "" };
+const sparkOf = a => { const v = a.pts.slice(-9).map(p => p.v); return v.length > 2 ? sparkSVG(v).replace('class="spark"', 'class="spark sm"').replace(/var\(--fill\)/g, a.st === "untrained" ? "var(--steel)" : ST_COL[a.st] || "var(--steel)") : "" };
 const meter = (v, label) => `<div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v * 100)}" aria-label="${esc(label)}"><i style="width:${Math.max(v > 0 ? 3 : 0, Math.round(v * 1000) / 10)}%"></i></div>`;
 function areaRow(a) { return `<button class="row arow" data-area="${esc(a.key)}">${stDot(a.st)}<div class="main"><div class="nm">${esc(a.key)}</div><div class="meta num">${esc(a.label)}${a.level.on && a.st !== "untrained" ? ` · Level ${a.level.n}` : ""}</div></div>${sparkOf(a)}${pctHTML(a)}${I.chev}</button>` }
 function bindAreas(el) { el.querySelectorAll("[data-area]").forEach(b => b.onclick = () => push(AreaScreen(b.dataset.area))) }
 function indexChart(pts, col) { // one line, baseline only, change from the first point labelled at the end
   const W = 340, H = 130, T = 22, B = 22, R = 44, v = pts.map(p => (p.v / pts[0].v - 1) * 100), lo = Math.min(0, ...v), hi = Math.max(1, ...v), n = pts.length;
   const X = i => 6 + i * (W - 6 - R) / Math.max(1, n - 1), Y = x => T + (1 - (x - lo) / (hi - lo)) * (H - T - B), d = v.map((x, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(x).toFixed(1)).join("");
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Strength ${pctText(v[n - 1] / 100)} since ${esc(shortDate(pts[0].k))}"><line x1="6" x2="${W - R}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="rgba(255,255,255,.16)"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(n - 1).toFixed(1)}" cy="${Y(v[n - 1]).toFixed(1)}" r="4.5" fill="${col}"/><text class="end" x="${(X(n - 1) + 9).toFixed(1)}" y="${(Y(v[n - 1]) + 4).toFixed(1)}">${pctText(v[n - 1] / 100)}</text><text x="6" y="${H - 5}">${shortDate(pts[0].k)}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">Today</text></svg>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Strength ${pctText(v[n - 1] / 100)} since ${esc(shortDate(pts[0].k))}"><line x1="6" x2="${W - R}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--line)"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(n - 1).toFixed(1)}" cy="${Y(v[n - 1]).toFixed(1)}" r="4.5" fill="${col}"/><text class="end" x="${(X(n - 1) + 9).toFixed(1)}" y="${(Y(v[n - 1]) + 4).toFixed(1)}">${pctText(v[n - 1] / 100)}</text><text x="6" y="${H - 5}">${shortDate(pts[0].k)}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">Today</text></svg>`;
 }
 
-// ---------------------------------------------------------------- Grow (home)
-const prRow = p => `<button class="row" data-prog="${esc(p.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(nick(p.name))}</div><div class="meta num">${esc(setText(p.x, false))} · ${esc(dayLabel(p.k))}</div></div><span class="gain num">${esc(prText(p))}</span>${I.chev}</button>`;
+// ---------------------------------------------------------------- rows and the verdict
+const prRow = p => `<button class="row" data-prog="${esc(p.name)}"><div class="main"><div class="nm">${esc(nick(p.name))}</div><div class="meta num">${esc(setText(p.x, false))} · ${esc(dayLabel(p.k))}</div></div><span class="gain num">${esc(prText(p))}</span>${I.chev}</button>`;
 function bindProg(el) { el.querySelectorAll("[data-prog]").forEach(b => b.onclick = () => push(ExProgressScreen(b.dataset.prog))) }
 function verdict() { // {big, cls, line, more}
   const C = coach(), o = overall(), gap = daysAgo(C.last), areas = GROUPS6().map(areaStatus), up = areas.filter(a => a.st === "improving").length;
@@ -330,62 +329,12 @@ function verdict() { // {big, cls, line, more}
   if (o.st === "declining") return { big: pctText(o.pct), cls: "warn", line: `Not right now. Strength slipped ${over}.`, more: groups };
   return { big: pctText(o.pct), line: `Holding steady ${over}.`, more: groups };
 }
-const GrowScreen = {
-  title: "Am I growing?", short: "Grow", render(s) {
-    const C = coach(), live = S.live ? `<button class="livebar" id="resume"><span class="pulse"></span><div class="main"><div class="nm">${esc(S.live.name)}</div><div class="meta">In progress · tap to resume</div></div><b class="clock num">${clockText(Date.now() - S.live.start)}</b>${I.chev}</button>` : "";
-    const q = id => s.body.querySelector(id), bindTop = () => { if (q("#resume")) q("#resume").onclick = openWorkout; bindHint(s) };
-    if (!C.days.length) {
-      s.body.innerHTML = `${installHint()}<h1 class="large">Am I growing?</h1>${live}<div class="card empty"><b>Log your first workout to find out</b><p>Your strength trend, records and what to do next show up here, worked out from the sets you log.</p><button class="btn" id="go">Log an exercise</button></div>`;
-      q("#go").onclick = () => switchTab("log", { keep: true }); bindTop(); return;
-    }
-    const v = verdict(), act = weekAction(), now = span7(0), prev = span7(7), st = streakInfo(), areas = GROUPS6().map(areaStatus), g = goalState(), proj = projections();
-    const more = routineNudges().filter(n => n.id !== act.id).slice(0, 2), stalls = stalledLifts().filter(x => "stall:" + x.L.name !== act.id).slice(0, 3);
-    const mover = GROUPS6().map(k => { const a = areaStatus(k), p = a.pts, n = p.length; return { k, d: n > 2 && a.st !== "new" ? p[n - 1].v / p[n - 2].v - 1 : 0 } }).filter(x => Math.round(x.d * 100) > 0).sort((a, b) => b.d - a.d)[0];
-    const delta = (a, b, pct) => { if (!b && !a) return "–"; if (!b && pct) return "new"; const d = pct ? Math.round((a / b - 1) * 100) : a - b; return d ? `${d > 0 ? "+" : "−"}${Math.abs(d)}${pct ? "%" : ""}` : "same" };
-    const stat = (val, lab, d) => `<div><b class="num">${val}</b><span>${lab}</span><small class="num">${d}</small></div>`;
-    const dots = "MTWTFSS".split("").map((c, i) => { const k = addDays(st.w0, i); return `<span class="wd${st.days.has(k) ? " on" : ""}${k === today() ? " now" : ""}">${c}</span>` }).join("");
-    const up = proj.filter(p => p.gain >= .01).slice(0, 3);
-    const wins = [];
-    if (now.prs.length) wins.push(`${now.prs.length} new record${now.prs.length === 1 ? "" : "s"}`);
-    if (prev.vol && now.vol > prev.vol * 1.02) wins.push(`volume up ${Math.round((now.vol / prev.vol - 1) * 100)}%`);
-    if (mover) wins.push(`${mover.k.toLowerCase()} up ${Math.round(mover.d * 100)}%`);
-    if (st.n) wins.push(`${st.n}-week streak`);
-    s.body.innerHTML = `${installHint()}<h1 class="large">Am I growing?</h1>
-      <div class="verdict"><div class="big num ${v.cls || ""}">${v.big}</div><div class="vl">${esc(v.line)}</div><div class="sub num">${esc(v.more)}</div></div>
-      ${live}
-      <div class="card action" id="action"><div class="kick">${act.id === "plan" ? "Your plan" : "This week's move"}</div><div class="at">${esc(act.title)}</div><p>${esc(act.why)}</p><button class="btn${S.live ? " ghost" : ""}" id="actgo">${esc(act.cta)}</button>${act.off ? '<button class="link later" id="actoff">Not now</button>' : ""}</div>
-      <div class="sec">Strength by muscle<small>4 weeks</small></div>
-      <div class="list" id="areas">${areas.slice().sort((a, b) => (b.st === "improving") - (a.st === "improving") || b.pct - a.pct).map(areaRow).join("")}</div>
-      ${neglected().length ? `<button class="link seeprog" id="seebody">See what you're neglecting ${I.chev}</button>` : ""}
-      <button class="streak" id="streak"><div class="sec">This week<small class="num">${st.n}-week streak</small></div><div class="adh num"><b>${st.thisWeek} of ${st.goal}</b> training days</div><div class="wdays">${dots}</div></button>
-      <div class="sec">Last 7 days<small>vs the 7 before</small></div>
-      <div class="trio">${stat(now.sets, "Sets", delta(now.sets, prev.sets))}${stat(shortNum(now.vol * uf()), `Volume, ${unit()}`, delta(now.vol, prev.vol, 1))}${stat(now.prs.length, "Records", delta(now.prs.length, prev.prs.length))}</div>
-      <div class="sec">Wins</div>${wins.length ? `<p class="winline num" id="wins">${esc(wins.join(" · ").replace(/^./, c => c.toUpperCase()))}</p>` : `<p class="sub" id="wins" style="margin:0">No records in the last 7 days yet. One extra rep on any lift counts.</p>`}
-      <div class="list">${now.prs.slice(0, 3).map(prRow).join("")}<button class="row" id="recap" style="--indent:14px"><div class="main"><div class="nm">Weekly recap</div><div class="meta">Every record, week by week</div></div>${I.chev}</button></div>
-      ${stalls.length ? `<div class="sec">Stalled lifts<small class="num">${stalls.length}</small></div><div class="list" id="stalls">${stalls.map(x => `<button class="row" data-prog="${esc(x.L.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(nick(x.L.name))}</div><div class="meta wrap num">No new best in ${x.st.n} sessions. ${esc(MOVE_TITLE[x.mv.kind])}: <span class="nw">${esc(aim(x.mv))}</span></div></div>${I.chev}</button>`).join("")}</div>` : ""}
-      ${more.length ? `<div class="sec">Tune your routines</div><div class="list" id="tune">${more.map((n, i) => `<div class="row trow" style="--indent:14px"><div class="main"><div class="nm">${esc(n.title)}</div><div class="meta wrap num">${esc(n.why)}</div></div><button class="startpill quiet" data-tune="${i}" aria-label="${esc(n.title)}">Add</button></div>`).join("")}</div>` : ""}
-      <div class="sec">Your goal${g ? '<button class="link" id="gedit">Edit</button>' : ""}</div>
-      ${g ? `<div id="goalbox"><div class="ghead"><b>${esc(g.def.name)}</b><span class="num">${Math.round(g.done * 100)}%</span></div>${meter(g.done, "Goal progress")}<div class="sub num">${esc(g.eta)}</div><div class="glist">${g.rows.map(r => `<button class="grow2" data-area="${r.g}"><span>${r.g}</span>${meter(r.got, r.g)}<span class="num">Level ${r.a.level.n} of ${Math.floor(r.to + 1e-6)}</span></button>`).join("")}</div></div>`
-        : `<div class="list"><button class="row" id="gset" style="--indent:14px"><div class="main"><div class="nm">Choose a physique goal</div><div class="meta wrap">Every record then moves a progress bar toward it</div></div>${I.chev}</button></div>`}
-      ${recompHTML()}<div class="sec">In 3 months<small>${esc(shortDate(addDays(today(), 91)))}</small></div>
-      <div id="proj">${recompProjection()}${up.length ? `<div class="list">${up.map(p => `<button class="row" data-prog="${esc(p.L.name)}" style="--indent:14px"><div class="main"><div class="nm">${esc(nick(p.L.name))}</div><div class="meta num">Est. 1RM ${wt(r1(p.now))} now</div></div><span class="rt num"><b>${fmt(Math.round(toU(p.to)))} ${unit()}</b><small>${pctText(p.gain)}</small></span>${I.chev}</button>`).join("")}</div><p class="cap">If you keep your current pace. Gains slow down, so this assumes 70% of it. An estimate, not a promise.</p>`
-        : `<p class="sub" style="margin:0">${proj.length ? "At your current pace, about where you are now. Break one stall and this changes." : "Log a lift 4 times over 3 weeks and this shows where you're heading."}</p>`}</div>
-      <div class="list" style="margin-top:24px"><button class="row" id="charts" style="--indent:14px"><div class="main"><div class="nm">Charts and lifts</div><div class="meta">Weekly volume, every lift, best sets</div></div>${I.chev}</button></div>
-      <p class="foot">1RM is the most you could lift once, estimated from weight and reps.</p>`;
-    bindTop(); bindRecomp(s.body); bindAreas(s.body); bindProg(s.body);
-    q("#actgo").onclick = act.run; if (q("#actoff")) q("#actoff").onclick = () => { haptic(5); putOff(act.id); toast("Put away for two weeks", ["Undo", () => { delete UI.coachOff[act.id]; saveUI(); dirty() }]) };
-    s.body.querySelectorAll("[data-tune]").forEach(b => b.onclick = () => more[+b.dataset.tune].run());
-    q("#streak").onclick = goalsSheet; q("#recap").onclick = () => push(RecapScreen()); q("#charts").onclick = () => push(ChartsScreen());
-    if (q("#seebody")) q("#seebody").onclick = () => { UI.bodyMode = "growth"; saveUI(); stacks.body.list[0].dirty = true; switchTab("body", { keep: true }) };
-    if (q("#gset")) q("#gset").onclick = goalSheet; if (q("#gedit")) q("#gedit").onclick = goalSheet;
-  }
-};
 const ChartsScreen = () => ({ title: "Progress", short: "Charts", back: backLabel(), render: ProgressScreen.render });
 
 // ---------------------------------------------------------------- one muscle or group: trend, level, lifts
 function areaPanel(key) { // shared by the group screen and the muscle screen
   const a = areaStatus(key); if (!a.lifts.length) return "";
-  const pts = a.pts.slice(-13), show = pts.length > 2 && a.st !== "new", col = a.st === "untrained" ? "#8b909c" : ST_COL[a.st], lv = a.level;
+  const pts = a.pts.slice(-13), show = pts.length > 2 && a.st !== "new", col = a.st === "untrained" ? "var(--steel)" : ST_COL[a.st], lv = a.level;
   const lifts = a.lifts.slice().sort((x, y) => y.ses.length - x.ses.length).slice(0, 5);
   return `<div class="statline">${stDot(a.st)}<b>${esc(a.label)}</b>${a.st !== "new" && a.st !== "untrained" ? `<span class="mute num">${pctText(a.pct)} over ${a.wks} weeks</span>` : ""}</div>
     ${show ? `<div class="chartbox">${indexChart(pts, col)}<div class="cap">Average change in est. 1RM across your ${esc(key.toLowerCase())} lifts.</div></div>` : `<p class="sub">Repeat these lifts for two weeks and the trend shows here.</p>`}

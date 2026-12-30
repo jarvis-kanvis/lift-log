@@ -1,7 +1,8 @@
 // Lift Log service worker: app shell precached, thumbnails and CDN images cached on first view.
-const VERSION = "v6.1.0"; // bump on every deploy so installed apps pick up the new files
+const VERSION = "v7.0.0"; // bump on every deploy so installed apps pick up the new files
 const SHELL = "liftlog-shell-" + VERSION, THUMBS = "liftlog-thumbs-v1", IMGS = "liftlog-img-v1";
-const FILES = ["./", "index.html", "app.css", "coach.js", "plan.js", "sync.js", "app.js", "data/ex.json", "data/how.json", "manifest.webmanifest",
+const FILES = ["./", "index.html", "app.css", "coach.js", "plan.js", "sync.js", "path.js", "app.js", "data/ex.json", "data/how.json", "manifest.webmanifest",
+  "fonts/bc-500.woff2", "fonts/bc-600.woff2", "fonts/bc-700.woff2",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
@@ -25,7 +26,7 @@ async function warmThumbs() {
     await Promise.all(Array.from({ length: 6 }, worker));
   } catch (e) { }
 }
-const PLACEHOLDER = () => new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="#2b2b30"/></svg>', { headers: { "content-type": "image/svg+xml" } });
+const PLACEHOLDER = () => new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="#28313d"/></svg>', { headers: { "content-type": "image/svg+xml" } });
 async function cacheFirst(req, name) {
   const c = await caches.open(name), hit = await c.match(req);
   if (hit) return hit;

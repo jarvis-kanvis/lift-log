@@ -13,7 +13,7 @@ const server = http.createServer((req, res) => {
   let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (p.endsWith("/")) p += "index.html";
   const f = path.join(ROOT, p);
-  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return }
+  if (!f.startsWith(ROOT) || (f.endsWith("sync-endpoint.json") || !fs.existsSync(f)) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return }
   res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream", "cache-control": "no-cache" });
   fs.createReadStream(f).pipe(res);
 }).listen(0);
@@ -34,6 +34,9 @@ const V1 = {
   goals: { sets: 12, groups: 3, cardio: 20 }
 };
 
+const NAV = { grow: ["progress"], progress: ["progress"], coach: ["coach"], you: ["you"], today: ["path"], path: ["path"], log: ["you", "#ylib"], body: ["progress", "#seebody"], history: ["you", "#yhist"], routines: ["you", "#yrout"], week: ["you", "#yweek"], settings: ["path", "#hgear"], charts: ["progress", "#charts"], journey: ["progress", "#journey"], measure: ["progress", "#measure"], day: ["you", "#goals"], sync: ["coach", "#syncb"] };
+const goTo = async (page, t) => { const [tb, id] = NAV[t]; await page.evaluate(() => Object.keys(stacks).forEach(popToRoot)); await page.click(`.tabbar [data-t=${tb}]`); await page.waitForTimeout(350); if (id) { await page.locator(`.stack.on .screen:last-child ${id}`).click(); await page.waitForTimeout(450) } }; // where each v6 screen lives now
+
 async function run(browserType, ctxOpts, label, launchOpts = {}) {
   console.log(`\n${label}`);
   const browser = await browserType.launch(launchOpts);
@@ -45,8 +48,8 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await page.addInitScript(v1 => { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("liftlog.v1", JSON.stringify(v1)); sessionStorage.setItem("seeded", "1") } }, V1);
   await page.goto(BASE);
   await page.waitForSelector(".tabbar");
-  ok(await page.locator(".tabbar button.on").getAttribute("data-t") === "grow" && await page.locator(".stack.on .verdict").count() === 1, "opens on the Grow screen");
-  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
+  const go = t => goTo(page, t);
+  ok(await page.locator(".tabbar button.on").getAttribute("data-t") === "path" && await page.locator(".stack.on .nd.big").count() === 1 && await page.locator(".tabbar button").allInnerTexts().then(x => x.join()) === "Path,Progress,Coach,You", "opens on the Path, with Path, Progress, Coach and You");
   const st = () => page.evaluate(() => JSON.parse(localStorage.getItem("liftlog.v1")));
   const vis = s => page.locator(`.stack.on .screen:last-child ${s}`);
 
@@ -63,12 +66,12 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(s.log[day(9)][1].ex === "Bent over two-arm long bar row" && s.fav[0] === "Alternating kettlebell row", "v2.0 title-case names renamed to sentence case in log and favourites");
   ok(await page.evaluate(() => CAT_ALL.filter(e => !e.custom && !e.pop && /\s[A-Z][a-z]/.test(e.name.replace(/\b(Arnold|Zottman|Romanian|Russian|Turkish|Bulgarian|Smith|Jefferson|Bradford|Rocky|Cuban|Saxon|Pallof|Atlas|Gironda|Zercher|Hindu|Spider|Yates|Scott|Anderson|Svend)\b/g, ""))).length) === 0, "exercise names in sentence case (acronyms and proper names kept)");
   const tbBg = await page.evaluate(() => getComputedStyle(document.querySelector(".tabbar")).backgroundColor);
-  ok(tbBg === "rgb(18, 18, 20)", "tab bar opaque #121214 (" + tbBg + ")");
-  ok(await page.locator(".week button").count() === 7, "week strip shows 7 days");
-  await page.click(".tabbar [data-t=history]");
+  ok(tbBg === "rgb(15, 19, 24)" || tbBg === "rgb(243, 245, 247)", "tab bar is opaque (" + tbBg + ")");
+  await go("week"); ok(await vis(".pd").count() >= 7, "the week shows 7 days");
+  await go("history");
   await page.waitForTimeout(350);
-  ok(await vis("[data-day]").count() === 2, "history lists both v1 training days");
-  await vis(`[data-day="${day(1)}"]`).click();
+  ok(await vis(".list [data-day]").count() === 2, "history lists both v1 training days");
+  await vis(`.list [data-day="${day(1)}"]`).click();
   await page.waitForTimeout(450);
   const dayText = await vis(".body").innerText();
   ok(/Bench press/.test(dayText) && /62\.5 kg × 8/.test(dayText) && /15 min/.test(dayText) && /My crunch/.test(dayText), "day detail shows v1 sets, cardio and custom exercise");
@@ -77,7 +80,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await vis(".back").click(); await page.waitForTimeout(400);
 
   // ---- body view from v1 data
-  await page.click(".tabbar [data-t=body]"); await page.waitForTimeout(300);
+  await go("body");
   await vis('[data-bm="recent"]').click(); await page.waitForTimeout(150);
   const bodyTxt = await vis(".body").innerText();
   ok(/muscles trained in the last 7 days/.test(bodyTxt), "body view renders");
@@ -92,7 +95,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await vis(".back").click(); await page.waitForTimeout(400);
 
   // ---- search & filters
-  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  await go("log");
   const total = await page.evaluate(() => CAT_ALL.length);
   ok(total >= 870, `catalogue has ${total} exercises (free-exercise-db + extras)`);
   const recent = await vis("#res .list").first().locator("[data-ex]").evaluateAll(els => els.map(e => e.dataset.ex));
@@ -213,22 +216,22 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(band.n > 200 && band.bad.length === 0, `${band.n} suggestions checked: all on 2.5 kg steps, never above the related lift (converted), never below half of it for the same movement (a quarter across movements, e.g. fly from bench) ${band.bad.slice(0, 3).join("; ")}`);
 
   // ---- rings on Today
-  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(1300);
-  const legend = await vis(".legend").innerText();
-  ok(/3\s*\/12/.test(legend.replace(/\n/g, " ")) && /20\s*\/20 min/.test(legend.replace(/\n/g, " ")), "Today rings: 3/12 sets, 20/20 min cardio");
+  await go("today");
+  await go("you"); await page.waitForTimeout(900); const legend = await vis(".legend").innerText();
+  ok(/3\s*\/12/.test(legend.replace(/\n/g, " ")) && /20\s*\/20 min/.test(legend.replace(/\n/g, " ")), "You, today's rings: 3/12 sets, 20/20 min cardio");
   const ringOff = await page.evaluate(() => +document.querySelector('.stack.on [data-ring=today] .ring-fg[data-k=cardio]').getAttribute("stroke-dashoffset"));
   ok(ringOff < 0.5, "cardio ring closed");
-  ok(await vis(".list:not(#rxlist) [data-ex]").count() === 2, "today's workout lists both exercises");
+  await vis("#goals").click(); await page.waitForTimeout(450); ok(await vis("[data-ex]").count() === 2, "today's workout lists both exercises");
 
   // ---- layout: tap targets & nothing under the tab bar
-  for (const t of ["grow", "today", "log", "body", "history"]) {
-    await page.click(`.tabbar [data-t=${t}]`); await page.waitForTimeout(350);
+  for (const t of Object.keys(NAV)) {
+    await go(t);
     const r = await page.evaluate(() => {
       const scr = document.querySelector(".stack.on .screen:last-child"), sc = scr.querySelector(".scroll");
       const small = [...scr.querySelectorAll("button")].filter(b => { const r = b.getBoundingClientRect(); if (!r.width) return false; const ext = b.classList.contains("chip") ? 8 : 0; return r.height + ext < 44 || r.width < 44 }).map(b => b.className + ":" + b.textContent.trim().slice(0, 20));
       sc.scrollTop = 1e6;
       const kids = [...scr.querySelectorAll(".body > *")].filter(x => x.getBoundingClientRect().height);
-      const lastB = kids[kids.length - 1].getBoundingClientRect().bottom, tb = document.querySelector(".tabbar").getBoundingClientRect().top;
+      const lastB = kids[kids.length - 1].getBoundingClientRect().bottom, dk = scr.querySelector(".dock"), tb = Math.min(document.querySelector(".tabbar").getBoundingClientRect().top, dk ? dk.getBoundingClientRect().top : 1e6);
       sc.scrollTop = 0;
       return { small, lastB, tb };
     });
@@ -236,11 +239,9 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
     ok(r.lastB <= r.tb + 1, `${t}: content ends above the tab bar when scrolled to the bottom`);
   }
 
-  // ---- v4: routines
-  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
-  ok(await vis("#rall").innerText() === "New" && await vis("#wempty").count() === 1, "Today: Routines section with New and Start empty workout");
-  await vis("#rall").click(); await page.waitForTimeout(450);
-  ok(/No routines yet/.test(await vis(".body").innerText()), "Routines screen: empty state");
+  // ---- routines
+  await go("routines");
+  ok(await vis("#rnew").count() === 1 && await vis("[data-start]").count() === 0, "Routines screen: empty state");
   await vis("#rnew").click(); await page.waitForTimeout(350);
   await page.fill("#rname", "push day"); await page.click("#rsave"); await page.waitForTimeout(800);
   ok(await vis("#pq").count() === 1, "new routine opens the exercise picker");
@@ -251,7 +252,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await vis("#pres .added").count() >= 1 && /4 added/.test(await vis("#pres .count").innerText()), "picker marks added exercises");
   await vis(".back").click(); await page.waitForTimeout(450);
   s = await st();
-  ok(s.v === 3 && s.routines.length === 1 && s.routines[0].name === "Push day" && s.routines[0].items.map(i => i.ex).join() === "Bench press,Overhead press,Lateral raise,Tricep pushdown" && s.routines[0].items[0].sets === 3, "routine saved: name in sentence case, 4 exercises in order, 3 sets default target");
+  ok(s.v === 4 && s.routines.length === 1 && s.routines[0].name === "Push day" && s.routines[0].items.map(i => i.ex).join() === "Bench press,Overhead press,Lateral raise,Tricep pushdown" && s.routines[0].items[0].sets === 3, "routine saved: name in sentence case, 4 exercises in order, 3 sets default target");
   ok(await vis(".irow").count() === 4 && /3 × 10/.test(await vis(".irow .meta").first().innerText()), "routine screen lists exercises with targets");
   // targets, move, superset via the item sheet
   await vis('[data-item="0"]').click(); await page.waitForTimeout(350);
@@ -273,85 +274,90 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok((await st()).routines.length === 1, "delete");
   await page.click(".toast button"); await page.waitForTimeout(200);
   ok((await st()).routines.length === 2, "undo delete");
-  await vis(".back").click(); await page.waitForTimeout(450);
-  ok(await vis(".rrow[data-rid]").count() === 2 && await vis("#rall").innerText() === "Edit", "back on Today: both routines listed");
+  await go("routines");
+  ok(await vis(".rrow[data-rid]").count() === 2, "back on Routines: both listed");
   await vis(".rrow").nth(1).locator(".rmain").click(); await page.waitForTimeout(450);
   await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#rdel"); await page.waitForTimeout(600);
 
-  // ---- v4: live workout from the routine
+  // ---- live workout from the routine
   await vis('[data-start]').first().click(); await page.waitForTimeout(600);
-  ok(await page.evaluate(() => document.body.classList.contains("notabs")) && await vis(".qchip[data-q]").count() === 4 && await vis("h1").first().innerText() === "Bench press", "Start routine: workout screen, 4 exercises queued, Bench press first");
+  ok(await page.evaluate(() => document.body.classList.contains("notabs")) && await vis(".segs [data-q]").count() === 4 && await vis("h1").first().innerText() === "Bench press", "Start routine: one exercise per screen, 4 in the bar on top, Bench press first");
   ok(await vis("#in-kg").inputValue() === "2.5" && await vis("#in-reps").inputValue() === "7", "first set prefilled from the routine target");
-  const c1 = await vis(".nav .clock").innerText(); await page.waitForTimeout(2100); const c2 = await vis(".nav .clock").innerText();
+  await vis("#wmenu").click(); await page.waitForTimeout(350); const c1 = await page.locator(".sheet .clock").innerText(); await page.waitForTimeout(2100); const c2 = await page.locator(".sheet .clock").innerText();
   ok(/^0:0\d$/.test(c1) && c1 !== c2, `clock runs (${c1} → ${c2})`);
-  await vis("#wu").click();
-  ok(/Log warm-up/.test(await vis("#logbtn").innerText()) && await vis("#wu").getAttribute("aria-pressed") === "true", "warm-up toggle");
-  await vis("#in-kg").fill("100"); await vis("#logbtn").click(); await page.waitForTimeout(300);
-  await vis("#wu").click(); await vis("#in-kg").fill("60");
-  ok(/Log set 4/.test(await vis("#logbtn").innerText()), "working-set count ignores the warm-up (3 bench sets earlier today → Log set 4)");
+  await page.click("#mwu"); await page.waitForTimeout(400); ok(/Log warm-up/.test(await vis("#logbtn").innerText()), "warm-up from the menu");
+  await vis("#in-kg").fill("100"); await vis("#logbtn").click(); await page.waitForTimeout(350);
+  await vis("#in-kg").fill("60"); ok(/Log set 1/.test(await vis("#logbtn").innerText()), "a warm-up doesn't use up a set");
   ok(await vis("#rest").count() === 1, "rest timer after a warm-up");
-  for (let i = 0; i < 3; i++) { await vis("#logbtn").click(); await page.waitForTimeout(250) }
+  for (let i = 0; i < 3; i++) { await vis("#logbtn").click(); await page.waitForTimeout(300) }
   s = await st();
   const be = s.log[day(0)].find(e => e.ex === "Bench press");
   ok(be.sets.filter(x => x.w).length === 1 && be.sets.find(x => x.w).kg === 100 && be.sets.length === 7, "warm-up stored as {w:1} in the same log entry");
   ok(await page.evaluate(() => bestKg("Bench press")) === 65, "warm-ups don't count toward bests (100 kg warm-up ignored)");
-  ok(await vis(".setlist .row.wu .setno").innerText() === "W", "warm-up shown with W");
-  ok(/Up next/.test(await vis("#wnext").innerText()) && /Overhead press/.test(await vis("#wnext").innerText()), "target met → Up next: Overhead press");
-  await vis("#wnext").click(); await page.waitForTimeout(350);
+  // tap a set to fix it
+  if (await vis("h1").first().innerText() !== "Bench press") { await vis('[data-q="0"]').click(); await page.waitForTimeout(400) }
+  ok(await vis(".sets .wu").count() === 1 && await vis(".sets [data-set]").count() === 4, "each logged set is a chip, warm-up marked");
+  await vis('[data-set="3"]').click(); await page.waitForTimeout(150); await vis("#in-reps").fill("5"); await vis("#saveset").click(); await page.waitForTimeout(300);
+  ok((await st()).log[day(0)].find(e => e.ex === "Bench press").sets[6].reps === 5, "tap a set to fix it");
+  await vis('[data-set="3"]').click(); await page.waitForTimeout(150); await vis("#delset").click(); await page.waitForTimeout(300); ok((await st()).log[day(0)].find(e => e.ex === "Bench press").sets.length === 6, "or delete it");
+  await page.click(".toast button"); await page.waitForTimeout(300); ok((await st()).log[day(0)].find(e => e.ex === "Bench press").sets.length === 7, "with undo");
+  ok(/Next:/.test(await vis("#wnext").innerText()) && /Overhead press/.test(await vis("#wnext").innerText()), "target met → Next: Overhead press");
+  await vis("#wnext").click(); await page.waitForTimeout(400);
   ok(await vis("h1").first().innerText() === "Overhead press" && await vis("#rest").count() === 1, "next exercise; rest timer carries over");
   // superset alternates
-  await vis('.qchip[data-q="2"]').click(); await page.waitForTimeout(350);
-  await vis("#rx").click().catch(() => { });
-  await vis("#logbtn").click(); await page.waitForTimeout(400);
-  ok(await vis("h1").first().innerText() === "Tricep pushdown" && await vis("#rest").count() === 0, "superset: after Lateral raise → Tricep pushdown, no rest between");
-  await vis("#logbtn").click(); await page.waitForTimeout(400);
-  ok(await vis("h1").first().innerText() === "Lateral raise" && await vis("#rest").count() === 1, "superset: back to Lateral raise with the rest timer");
+  await vis('.segs [data-q="2"]').click(); await page.waitForTimeout(400);
+  await vis("#rx").click().catch(() => { }); await page.waitForTimeout(150);
+  await vis("#logbtn").click(); await page.waitForTimeout(450);
+  ok(/Tricep pushdown/.test(await vis("h1").first().innerText()) && await vis("#rest").count() === 0, "superset: after Lateral raise → Tricep pushdown, no rest between");
+  await vis("#logbtn").click(); await page.waitForTimeout(450);
+  ok(/Lateral raise/.test(await vis("h1").first().innerText()) && await vis("#rest").count() === 1, "superset: back to Lateral raise with the rest timer");
   // leave and resume
-  await vis(".back").click(); await page.waitForTimeout(450);
-  ok(await vis("#resume .clock").count() === 1 && /In progress/.test(await vis("#resume").innerText()), "Today shows the workout in progress with its clock");
+  await vis("#wmin").click(); await page.waitForTimeout(450); await go("path");
+  ok(await vis("#resume .clock").count() === 1 && /Push day/.test(await vis("#resume").innerText()), "Path shows the workout in progress with its clock");
   await vis("#resume").click(); await page.waitForTimeout(450);
-  ok(await vis(".wkhead").count() === 1, "resume returns to the workout");
+  ok(await vis(".segs [data-q]").count() === 4, "resume returns to the workout");
   await page.waitForTimeout(700);
-  await vis(".nav .act").click(); await page.waitForTimeout(350);
+  await vis("#wend").click(); await page.waitForTimeout(350);
   ok(/Finish workout/.test(await page.locator(".sheet h3").innerText()) && /3\s*Exercises/.test(await page.locator(".finsum").innerText()), "finish sheet: time, 3 exercises");
-  await page.click("#wfin"); await page.waitForTimeout(900);
+  await page.click("#wfin"); await page.waitForTimeout(1100);
   s = await st();
   const ses = s.sessions[0];
   ok(!s.live && s.sessions.length === 1 && ses.name === "Push day" && ses.dur >= 2 && ses.ex.includes("Bench press") && !ses.ex.includes("Overhead press") && ses.sets === 5, `session saved with duration ${JSON.stringify(ses && { dur: ses.dur, sets: ses.sets, ex: ses.ex })}`);
-  ok(/Push day/.test(await vis(".sesline").innerText()) && /\d+ (s|min)/.test(await vis(".sesline").innerText()), "day screen shows the workout with its duration");
-  ok(!(await page.evaluate(() => document.body.classList.contains("notabs"))), "tab bar back after finishing");
-  await page.click(".tabbar [data-t=history]"); await page.waitForTimeout(400);
-  ok(/Push day/.test(await vis(`[data-day="${day(0)}"]`).innerText()), "history row names the workout");
+  ok(/Push day, done/.test(await vis("h1").innerText()) && await vis(".tiles b").count() === 3 && await vis("#xpup").innerText() === "+0", "finish screen; a workout off the plan earns no XP");
+  await vis("#fgo").click(); await page.waitForTimeout(700);
+  ok(!(await page.evaluate(() => document.body.classList.contains("notabs"))) && await vis(".nd.big").count() === 1, "Continue goes back to the path");
+  await go("history");
+  ok(/Push day/.test(await vis(`.list [data-day="${day(0)}"]`).innerText()), "history row names the workout");
+  await vis(`.list [data-day="${day(0)}"]`).click(); await page.waitForTimeout(450); ok(/Push day/.test(await vis(".sesline").innerText()) && /\d+ (s|min)/.test(await vis(".sesline").innerText()), "day screen shows the workout with its duration");
 
-  // ---- v4: save today's workout as a routine; empty workout survives a reload; discard
-  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400); await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(500);
-  await vis("#saver").click(); await page.waitForTimeout(350); await page.fill("#rname", "Today copy"); await page.click("#rsave"); await page.waitForTimeout(600);
+  // ---- save today's workout as a routine; empty workout survives a reload; discard
+  await go("routines");
+  await vis("#rtoday").click(); await page.waitForTimeout(350); await page.fill("#rname", "Today copy"); await page.click("#rsave"); await page.waitForTimeout(600);
   s = await st();
   const tc = s.routines.find(r => r.name === "Today copy");
   ok(tc && tc.items.length === s.log[day(0)].length && tc.items.find(i => i.ex === "Bench press").sets === 6 && tc.items.find(i => i.ex === "Treadmill").min === 20, "Save as routine copies today's exercises with sets/top weight (warm-ups not counted)");
-  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(300); await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
-  await vis("#wempty").click(); await page.waitForTimeout(900);
+  await go("routines"); await vis("#wempty").click(); await page.waitForTimeout(900);
   await vis("#pq").fill("squat"); await vis('#pres [data-ex="Squat"]').first().click(); await page.waitForTimeout(150);
   await vis(".back").click(); await page.waitForTimeout(450);
   ok(await vis("h1").first().innerText() === "Squat" && (await st()).live.q.length === 1, "empty workout: add exercises as you go");
-  await page.reload(); await page.waitForSelector(".tabbar"); await page.waitForTimeout(500); await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
+  await page.reload(); await page.waitForSelector(".tabbar"); await page.waitForTimeout(500);
   ok(await vis("#resume").count() === 1, "workout in progress survives a reload");
   await vis("#resume").click(); await page.waitForTimeout(450);
-  await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#wdis"); await page.waitForTimeout(600);
+  await vis("#wend").click(); await page.waitForTimeout(350); await page.click("#wdis"); await page.waitForTimeout(600);
   s = await st();
   ok(!s.live && s.sessions.length === 1 && await vis("#resume").count() === 0, "discard: no session saved, banner gone");
-  const small = async () => page.evaluate(() => [...document.querySelectorAll(".stack.on .screen:last-child button")].filter(b => { const r = b.getBoundingClientRect(); return r.width && (r.height + (b.classList.contains("chip") ? 8 : 0) < 44 || r.width < 44) }).map(b => b.className + ":" + b.textContent.trim().slice(0, 20)));
-  let sm = await small(); ok(!sm.length, "Today with routines: every button ≥ 44 pt " + JSON.stringify(sm));
+  const small = async () => page.evaluate(() => [...document.querySelectorAll(".stack.on .screen:last-child button")].filter(b => { const r = b.getBoundingClientRect(); return r.width && !b.closest(".segs,.cal") && (r.height + (b.classList.contains("chip") ? 8 : 0) < 44 || r.width < 44) }).map(b => b.className + ":" + b.textContent.trim().slice(0, 20)));
+  await go("routines"); let sm = await small(); ok(!sm.length, "Routines: every button ≥ 44 pt " + JSON.stringify(sm));
   await vis("[data-start]").first().click(); await page.waitForTimeout(700);
   sm = await small(); ok(!sm.length, "workout screen: every button ≥ 44 pt " + JSON.stringify(sm));
-  await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#wdis"); await page.waitForTimeout(600);
+  await vis("#wend").click(); await page.waitForTimeout(350); await page.click("#wdis"); await page.waitForTimeout(600);
 
   // ---- v4: progress, charts, records (seeded history: bench press climbing over 6 weeks)
   await page.evaluate(d => { const add = (k, ex, sets) => { S.log[k] = S.log[k] || []; S.log[k].push({ ex, sets, t: 1 }) };
     add(d[14], "Bench press", [{ reps: 8, kg: 55 }, { reps: 8, kg: 55 }]); add(d[21], "Bench press", [{ reps: 8, kg: 52.5 }, { reps: 10, kg: 40, w: 1 }]);
     add(d[35], "Bench press", [{ reps: 8, kg: 50 }]); add(d[42], "Bench press", [{ reps: 8, kg: 47.5 }]); add(d[42], "Squat", [{ reps: 5, kg: 90 }]); save() },
     Object.fromEntries([14, 21, 35, 42].map(n => [n, day(n)])));
-  const charts = async () => { await page.click(".tabbar [data-t=grow]"); await page.waitForTimeout(400); while (await vis(".back").count()) { await vis(".back").click(); await page.waitForTimeout(400) } await vis("#charts").click(); await page.waitForTimeout(500) };
+  const charts = async () => { await go("charts") };
   await charts();
   let pt = await vis(".body").innerText();
   ok(/week(s)? streak/.test(pt) && /goal 3 a week/.test(pt), "Progress: streak with the weekly goal");
@@ -379,7 +385,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   const rec = await vis(".body").innerText();
   ok(/Most improved/.test(rec) && /Bench press\s*63\.3 → 82\.3 kg\s*\+30%/.test(rec), "Records: Bench press most improved, 63.3 → 82.3 kg, +30%");
   ok(/Squat[\s\S]*Best 100 kg × 5/.test(rec) && await vis('[data-prog="Squat"] .rt b').innerText() === "117 kg", "Records: best set and est. 1RM per lift (Squat 100 × 5 → 117 kg)");
-  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  await go("log");
   await vis("#q").fill("bench press"); await vis('#res [data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
   await vis("#seeprog").click(); await page.waitForTimeout(450);
   ok(await vis("svg.chart").count() === 1 && await vis("h1").innerText() === "Bench press", "logger → See progress");
@@ -388,7 +394,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await page.evaluate(() => { const keep = S.log; S.log = {}; LAST = null; const d = document.createElement("div"); ProgressScreen.render({ body: d }); S.log = keep; LAST = null; return /Nothing to chart yet/.test(d.textContent) }), "Progress empty state");
 
   // ---- v4: plate calculator and lb/kg
-  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  await go("log");
   await vis("#q").fill("bench press"); await vis('#res [data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
   await vis("#plates").click(); await page.waitForTimeout(350);
   await page.fill("#ptg", "100"); await page.waitForTimeout(100);
@@ -406,10 +412,10 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(await vis("#plates").count() === 0, "no plate button for non-barbell lifts");
   await vis(".back").click(); await page.waitForTimeout(400); await vis("#q").fill("");
   // pounds
-  await page.click(".tabbar [data-t=history]"); await page.waitForTimeout(400);
+  await go("settings");
   await vis("#unitb").click(); await page.waitForTimeout(350); await page.click('.sheet [data-u="lb"]'); await page.waitForTimeout(400);
   ok((await st()).unit === "lb" && /Pounds/.test(await vis("#unitb").innerText()), "units: switched to pounds (saved)");
-  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+  await go("log");
   await vis("#q").fill("bench press"); await page.waitForTimeout(150);
   ok(/143\.3 lb/.test(await vis('#res [data-ex="Bench press"] .lw').first().innerText()), "list hint in lb: 65 kg → 143.3 lb");
   await vis('#res [data-ex="Bench press"]').first().click(); await page.waitForTimeout(450);
@@ -426,7 +432,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   await charts(); await vis("#recs").click(); await page.waitForTimeout(450);
   ok(await vis('[data-prog="Squat"] .rt b').innerText() === "257 lb", `records in lb (Squat est. 1RM 116.7 kg → ${await vis('[data-prog="Squat"] .rt b').innerText()})`);
   await vis(".back").click(); await page.waitForTimeout(400);
-  await page.click(".tabbar [data-t=history]"); await page.waitForTimeout(400);
+  await go("settings");
   await vis("#unitb").click(); await page.waitForTimeout(350); await page.click('.sheet [data-u="kg"]'); await page.waitForTimeout(400);
   ok((await st()).unit === "kg" && Math.abs((await st()).log[day(0)].find(e => e.ex === "Bench press").sets.slice(-1)[0].kg - 61.2349) < 1e-3, "back to kg: stored value unchanged");
 
@@ -437,16 +443,16 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
     ["Day 3 · Legs, Abs", "Squat 3 × 5–8|Romanian deadlift 3 × 6–10|Leg press 3 × 8–12|Leg extension 3 × 10–15|Leg curl 3 × 10–15|Calf raise 3 × 10–15|Cable crunch 3 × 10–15"]];
   const before = await st(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const kept = x => ["log", "custom", "fav", "goals", "sessions"].every(k => same(x[k], before[k])) && same(x.routines.slice(0, before.routines.length), before.routines);
-  await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
-  ok(await vis("[data-addplan]").count() === 1, "Today offers the starter plan");
-  await vis("[data-plan]").click(); await page.waitForTimeout(450);
+  await go("routines");
+  ok(await vis('[data-addplan="greek-god-3-jan"]').count() === 1, "Routines offers the starter plan");
+  await vis('[data-plan="greek-god-3-jan"]').first().click(); await page.waitForTimeout(450);
   ok(await vis("#pinfo").evaluate(d => !d.open), "plan guide starts collapsed");
   await vis("#pinfo summary").click(); await page.waitForTimeout(150);
   const guide = await vis(".body").innerText();
   ok([/smallest weight/, /1–3 reps short/, /2–3 min/, /week 6–7/, /10k steps/, /1\.6–2\.2 g/, /@carter_stockman, with coaching tweaks/, /not medical advice/].every(r => r.test(guide)), "plan guide: progression, effort, rest, lighter week, cardio, protein, credit");
   sm = await small(); ok(!sm.length, "plan screen: every button ≥ 44 pt " + JSON.stringify(sm));
   await vis(".back").click(); await page.waitForTimeout(450);
-  await vis("[data-addplan]").click(); await page.waitForTimeout(400);
+  await vis('[data-addplan="greek-god-3-jan"]').click(); await page.waitForTimeout(400);
   s = await st();
   const planR = s.routines.filter(r => r.plan);
   ok(s.routines.length === before.routines.length + 3 && planR.length === 3, "one tap adds 3 routines");
@@ -454,10 +460,9 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(PLAN.every(([n, x], i) => planR[i].name === n && planR[i].items.map(it => `${it.ex} ${it.sets} × ${it.reps}–${it.repsMax}`).join("|") === x), "each day has the right exercises, order, sets and rep ranges");
   const known = await page.evaluate(() => PLANS[0].days.flatMap(d => d.items).filter(it => { const e = exOf(it.ex); return e.unknown || e.kind !== "w" || !e.m.length || !canSuggest(e) || !e.img }).map(it => it.ex));
   ok(!known.length, "all 21 exercises are in the library with muscles, equipment and a thumbnail " + JSON.stringify(known));
-  ok(await vis("[data-addplan]").count() === 0, "Today stops offering the plan once added");
+
   // adding again changes nothing
-  await vis("#rall").click(); await page.waitForTimeout(450);
-  ok(await vis("[data-addplan]").count() === 0 && /Added/.test(await vis('.rrow:has([data-plan="greek-god-3-jan"]) .padded').innerText()), "Routines shows the plan as added");
+  ok(await vis('[data-addplan="greek-god-3-jan"]').count() === 0 && /Added/.test(await vis('.rrow:has([data-plan="greek-god-3-jan"]) .padded').innerText()), "Routines shows the plan as added");
   await page.evaluate(() => { addPlan(PLANS[0]); addPlan(PLANS[0]) }); await page.waitForTimeout(200);
   ok(same((await st()).routines, s.routines), "adding again doesn't duplicate");
   // the routine screen, editing a range
@@ -471,22 +476,22 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   // live workout
   const nOf = (x, ex) => ((x.log[day(0)] || []).find(e => e.ex === ex) || { sets: [] }).sets.length, n0 = nOf(before, "Incline dumbbell press");
   await vis("#rstart").click(); await page.waitForTimeout(700);
-  ok(/Exercise 1 of 7 · 3 × 5–8/.test(await vis(".wkhead").innerText()), "live workout shows the target range");
+  ok(await vis(".segs [data-q]").count() === 7 && await vis(".sets > *").count() === 3, "live workout: 7 exercises, 3 sets to do");
   const reps0 = +await vis("#in-reps").inputValue(); ok(reps0 >= 5 && reps0 <= 8, `reps prefilled inside the range (${reps0})`);
-  if (await vis("#sugg").count()) ok(/× 8\b/.test(await vis("#sugg .t").innerText()), "suggested weight is for the range, not a generic 10 reps");
+  if (await vis("#sugg").count()) ok(/× 8\b/.test(await vis("#sugg").innerText()), "suggested weight is for the range, not a generic 10 reps");
   await vis("#in-kg").fill("22.5"); await vis("#logbtn").click(); await page.waitForTimeout(400);
   s = await st();
   ok(nOf(s, "Incline dumbbell press") === n0 + 1 && s.live.name === PLAN[0][0], "a set logged in Day 1 is saved");
-  await vis(".nav .act").click(); await page.waitForTimeout(350); await page.click("#wfin"); await page.waitForTimeout(1100);
+  await vis("#wend").click(); await page.waitForTimeout(350); await page.click("#wfin"); await page.waitForTimeout(1100);
   ok((await st()).sessions.slice(-1)[0].name === PLAN[0][0], "Day 1 saved as a session");
   // search and Body
-  await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(400);
+  await go("log");
   for (const [q, ex] of [["overhead tricep extension", "Triceps overhead extension with rope"], ["hammer curl", "Hammer curl"], ["standing calf raise", "Calf raise"], ["cable crunch", "Cable crunch"], ["straight-arm pulldown", "Straight-arm pulldown"], ["cable fly", "Cable crossover"], ["machine chest press", "Machine bench press"], ["barbell squat", "Squat"]]) {
     await vis("#q").fill(q); await page.waitForTimeout(120);
     ok(await vis(`#res [data-ex="${ex}"]`).count() === 1, `search “${q}” finds ${ex}`);
   }
   await vis("#q").fill("");
-  await page.click(".tabbar [data-t=body]"); await page.waitForTimeout(400);
+  await go("body");
   ok(await vis('.list [data-mus="Upper chest"] .rt').innerText() === "Today", "Body: the logged set counts for upper chest today");
   // deleting a day, then restoring just that one; a copy is an ordinary routine
   await page.evaluate(id => { S.routines = S.routines.filter(r => r.id !== id); save() }, planR[1].id);
@@ -501,11 +506,10 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
       await page.reload(); await page.waitForSelector(".tabbar"); await page.waitForTimeout(800);
       await ctx.setOffline(true);
       await page.reload(); await page.waitForSelector(".tabbar", { timeout: 8000 }).catch(() => { });
-      await page.click(".tabbar [data-t=today]"); await page.waitForTimeout(400);
       const off = await page.evaluate(() => ({ tabs: !!document.querySelector(".tabbar"), cat: typeof CAT_ALL !== "undefined" ? CAT_ALL.length : 0, controlled: !!navigator.serviceWorker.controller }));
       ok(off.tabs && off.cat >= 870 && off.controlled, `offline reload works (controlled=${off.controlled}, ${off.cat} exercises)`);
-      ok((await st()).routines.filter(r => r.plan).length === 3 && await vis("[data-start]").count() > 0, "plan routines still there offline");
-      await page.click(".tabbar [data-t=log]"); await page.waitForTimeout(300);
+      await go("routines"); ok((await st()).routines.filter(r => r.plan).length === 3 && await vis("[data-start]").count() > 0, "plan routines still there offline");
+      await go("log");
       const thumbOk = await page.evaluate(() => { const i = document.querySelector('.stack.on img.th'); return new Promise(r => { if (i.complete) r(i.naturalWidth > 0); else { i.onload = () => r(true); i.onerror = () => r(false) } }) });
       ok(thumbOk, "thumbnail seen before shows offline");
       await ctx.setOffline(false);

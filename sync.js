@@ -71,7 +71,7 @@ const SyncScreen = () => ({ title: "Coach sync", back: backLabel(), live: false,
     <label class="cfield"><span>Setup code</span><span class="field"><input id="sycode" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${c.secret ? "Saved. Paste a new one to replace it" : "Paste the code, starts with LL1."}"></span></label>
 <p class="ferr" id="syerr" role="alert"></p>
     <button class="btn" id="syncgo">Send now</button>
-    <p class="cap" style="color:var(--mute);margin-left:0">It sends while the app is open or as you leave it. iPhones don't let a web app send while it's closed. Export and Import still work as before.</p>`;
+    <p class="cap" style="color:var(--mu);margin-left:0">It sends while the app is open or as you leave it. iPhones don't let a web app send while it's closed. Export and Import still work as before.</p>`;
   const q = id => s.body.querySelector(id), err = q("#syerr"), store = o => { Object.assign(c, o); delete c.err; saveUI(); paintSync() };
   const fresh = async () => { if (syncReady()) { const r = await syncNow(); if (r.ok) toast("Log sent to your Mac mini") } };
   q("#synctg").onclick = () => { const on = !c.on; q("#synctg").setAttribute("aria-checked", String(on)); haptic(8); store({ on }); fresh() };

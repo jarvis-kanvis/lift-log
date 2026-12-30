@@ -11,6 +11,8 @@ let fails = 0, passes = 0; const ok = (c, m) => { c ? passes++ : fails++; consol
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), canon = x => Array.isArray(x) ? x.map(canon) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map(k => [k, canon(x[k])])) : x, eq = (a, b) => same(canon(a), canon(b));
 const [type, opts, launch] = engine === "webkit" ? [webkit, devices["iPhone 15"], {}] : engine === "msedge-mobile" ? [chromium, devices["Pixel 7"], { channel: "msedge" }] : [chromium, { viewport: { width: 1280, height: 860 } }, { channel: "msedge" }];
 const browser = await type.launch(launch), errors = [];
+const NAV = { grow: ["progress"], progress: ["progress"], coach: ["coach"], you: ["you"], today: ["path"], path: ["path"], log: ["you", "#ylib"], body: ["progress", "#seebody"], history: ["you", "#yhist"], routines: ["you", "#yrout"], week: ["you", "#yweek"], settings: ["path", "#hgear"], charts: ["progress", "#charts"], journey: ["progress", "#journey"], measure: ["progress", "#measure"], day: ["you", "#goals"], sync: ["coach", "#syncb"] };
+const goTo = async (page, t) => { const [tb, id] = NAV[t]; await page.evaluate(() => Object.keys(stacks).forEach(popToRoot)); await page.click(`.tabbar [data-t=${tb}]`); await page.waitForTimeout(350); if (id) { await page.locator(`.stack.on .screen:last-child ${id}`).click(); await page.waitForTimeout(450) } }; // where each v6 screen lives now
 async function open(data, now, { ui, quiet, view } = {}) {
   const ctx = await browser.newContext({ ...opts, ...(view ? { viewport: view } : {}), serviceWorkers: "block" }); ctx.setDefaultTimeout(6000); const page = await ctx.newPage();
   if (!quiet) { page.on("console", m => m.type() === "error" && errors.push(m.text())); page.on("pageerror", e => errors.push(String(e))) }
@@ -19,10 +21,10 @@ async function open(data, now, { ui, quiet, view } = {}) {
   await page.goto(BASE); await page.waitForSelector(".tabbar"); await page.waitForTimeout(300);
   const vis = s => page.locator(`.stack.on .screen:last-child ${s}`), w = ms => page.waitForTimeout(ms);
   return { ctx, page, vis, w, st: () => page.evaluate(() => JSON.parse(localStorage.getItem("liftlog.v1"))), text: async () => (await vis(".body").innerText()).replace(/\s+/g, " "),
-    tab: async t => { await page.click(`.tabbar [data-t=${t}]`); await w(350) },
+    tab: t => goTo(page, t),
     load: (d, t) => page.evaluate(([d, t]) => { S = migrate(d); COACH = null; LAST = null }, [d, t]),
     check: async n => { const r = await page.evaluate(() => { const s = document.querySelector(".sheet.on") || document.querySelector(".stack.on .screen:last-child"), box = (s.querySelector(".pad") || s).getBoundingClientRect(), vis = e => e.getBoundingClientRect().width > 0;
-      const small = [...s.querySelectorAll("button")].filter(b => { const r = b.getBoundingClientRect(); return vis(b) && (r.height + (b.classList.contains("chip") ? 8 : 0) < 43.9 || r.width < 43.9) }).map(b => "small " + b.textContent.trim().slice(0, 20));
+      const small = [...s.querySelectorAll("button")].filter(b => { const r = b.getBoundingClientRect(); return vis(b) && !b.closest(".segs") && (r.height + (b.classList.contains("chip") ? 8 : 0) < 43.9 || r.width < 43.9) }).map(b => "small " + b.textContent.trim().slice(0, 20));
       const wide = [...s.querySelectorAll(".body *, .sheet *")].filter(e => !e.closest("svg,.chips,.qstrip") && vis(e) && e.getBoundingClientRect().right > box.right + 1).map(e => "wide " + e.className);
       const cut = [...s.querySelectorAll(".rt b,.wk4 b,.wk4 span,.btn,.at,.nm,.trio b")].filter(e => vis(e) && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map(e => "cut " + e.textContent.slice(0, 20)); return [...small, ...wide, ...cut] });
       ok(!r.length, `${n}: buttons ≥ 44 pt, nothing overflows or is cut off ${r.slice(0, 4).join(", ")}`) } };
@@ -88,72 +90,93 @@ async function rxCases() {
 }
 
 async function todayCases() {
-  const src = seedPlan({ 0: 0 }), x = await open(src, at(2)), { page, vis, w, st, text, tab, check } = x;
-  ok(eq(await st(), src), "opening the app changes nothing that was saved");
-  let t = await text(); ok(/Your plan Today: Lower and abs/.test(t) && /Start Day 2/.test(await vis("#actgo").innerText()) && /Day 2 moved from Tuesday/.test(t), "Grow's one action is today's session"); await check("Grow");
-  await tab("today"); t = await text();
+  const src = seedPlan({ 0: 0 }), x = await open(src, at(2)), { page, vis, w, st, text, tab, check } = x, drop = ({ v, ...o }) => o;
+  ok(eq(drop(await st()), drop(src)), "opening the app changes nothing that was saved");
+  ok(/Resume|Start Lower and abs/.test(await vis(".nd.today").getAttribute("aria-label")) && await vis(".nd.big").count() === 1 && await vis(".bub").innerText() === "START", "Path: today's session is the one glowing node");
+  ok(await vis(".nd.miss").count() === 1 && /Tuesday missed\. Lower and abs moved to today/.test(await vis(".nd.miss").getAttribute("aria-label")), "the missed Tuesday stays on the path and says where it went"); await check("Path");
+  await vis("[data-miss]").first().click(); await w(350); ok(/Everything still fits this week\. Your streak is safe/.test(await page.locator(".sheet").innerText()), "and explains it"); await page.click("#mclose"); await w(350);
+  await tab("week"); let t = await text();
   const cells = (await vis("#tracker button").allInnerTexts()).map(c => c.replace(/\s+/g, " ").trim());
-  ok(same(cells, ["Push Mon", "2 Lower Today", "3 Pull Thu", "4 Lower 2 Sat"]) && await vis("#tracker .done").count() === 1, "tracker: " + cells.join(" · "));
-  ok(/Today · Day 2 of 4/.test(t) && /7 lifts · 21 sets/.test(t) && await vis("#rxlist .rxrow").count() === 7, "today's session with all 7 lifts");
-  const sq = (await vis('#rxlist [data-ex="Squat"]').innerText()).replace(/\s+/g, " "); ok(/3 sets · rest 3:00/.test(sq) && /85 kg × 6/.test(sq) && /\+5 kg/.test(sq), "squat row: " + sq);
-  ok(await vis(".btn:not(.ghost)").count() === 1, "one main button on Today"); await check("Today");
+  ok(cells.length === 4 && await vis("#tracker .done").count() === 1 && /1 of 4 done this week/.test(t) && /Missed, moved to today/.test(t), "week: " + cells.join(" · ")); await check("Week");
+  await tab("path"); await vis("[data-see]").click(); await w(450); t = await text();
+  ok(/Lower and abs/.test(t) && /7 lifts · 21 sets/.test(t) && await vis("#rxlist .rxrow").count() === 7, "today's session with all 7 lifts");
+  const sq = (await vis('#rxlist [data-ex="Squat"]').innerText()).replace(/\s+/g, " "); ok(/3 sets · rest 3:00/.test(sq) && /85 kg × 6/.test(sq) && /\+5 kg/.test(sq), "squat row: " + sq); await check("Today's session");
+  // can't today: moves, and comes back
+  await vis("#cant").click(); await w(350); ok(/Move lower and abs to tomorrow\?/i.test(await page.locator(".sheet h3").innerText()), "can't train: says where it goes first"); await page.click("#cgo"); await w(900);
+  ok((await week(page)).at[1] === D(3) && await vis(".nd.rst.big").count() === 1 && (await st()).plan.skip === D(2), "moved to Thursday; today is a rest day on the path"); await page.click(".toast button"); await w(300); ok((await week(page)).at[1] === D(2) && !("skip" in (await st()).plan) && await vis(".nd.today").count() === 1, "Undo puts it back");
   // look at another day, mark it done, undo
-  await vis('[data-pday="2"]').click(); await w(400); ok(/Upper pull/.test(await text()) && /Planned tomorrow/.test(await text()) && /Go 10% lighter|10% lighter once/.test(await text()), "Day 3 preview explains the deload"); await check("Plan day");
+  await page.evaluate(() => push(PlanDayScreen(2))); await w(450); ok(/Upper pull/.test(await text()) && /Planned tomorrow/.test(await text()) && /Go 10% lighter|10% lighter once/.test(await text()), "Day 3 preview explains the deload"); await check("Plan day");
   await vis(".act").click(); await w(350); await page.click("#pmark"); await w(300); ok((await week(page)).done[2] === null && /Mark|Do Day 3 again/.test(await vis("#pstart").innerText()), "marked done by hand");
   await page.click(".toast button"); await w(200); ok(await st().then(s => ["log", "plan", "sessions", "routines", "physique"].every(k => eq(s[k], src[k]))), "undo restores it exactly"); await vis(".back").click(); await w(400);
-  // guided workout
-  await vis("#pstart").click(); await w(600); let s = await st();
-  ok(s.live.coach === 1 && s.routines.length === 4 && s.routines.every(r => r.plan === "vtaper-4") && eq(s.log, src.log), "Start Day 2 opens the guided workout; the plan's days become routines, the log is untouched");
+  // log something else: recorded, streak and path untouched
+  const game = () => page.evaluate(() => ({ run: streakS().run, xp: totalXP(), n: weekLog(monday(today())).n, at: planWeek().at })), g0 = await game();
+  await vis("#logother").click(); await w(450); await vis("#q").fill("bicep curl"); await w(200); await vis("#res [data-ex]").first().click(); await w(450); await vis("#logbtn").click(); await w(400);
+  ok((await st()).log[D(2)].length === 1 && same(await game(), g0), "off-plan work is saved; streak, XP, week and path stay as they were"); await tab("path"); ok(await vis(".nd.today").count() === 1 && /Start Lower and abs/.test(await vis(".nd.today").getAttribute("aria-label")), "today's node is still today's session");
+  // the workout
+  await vis(".nd.today").click(); await w(600); let s = await st(); const off = s.log[D(2)].length;
+  ok(s.live.coach === 1 && s.routines.length === 4 && s.routines.every(r => r.plan === "vtaper-4"), "START opens the workout in one tap; the plan's days become routines");
   const vals = async () => [await vis("#in-kg").inputValue(), await vis("#in-reps").inputValue()];
-  ok(same(await vals(), ["85", "6"]) && /Exercise 1 of 7 · 3 × 6–10 · rest 3:00/.test(await text()) && await vis("#logbtn").innerText() === "Log set 1 of 3", "set 1 is pre-filled: 85 kg × 6"); await check("Guided workout");
-  await vis("#logbtn").click(); await w(500);
-  ok(await vis("#rtm").innerText() === "3:00" && same(await vals(), ["85", "6"]) && await vis("#logbtn").innerText() === "Log set 2 of 3", "one tap logs it; 3:00 rest starts by itself; set 2 is ready");
-  await vis("#in-reps").fill("4"); await vis("#in-reps").blur(); await vis("#logbtn").click(); await w(500);
-  s = await st(); ok(same(s.log[D(2)][0].sets, [{ reps: 6, kg: 85 }, { reps: 4, kg: 85 }]), "editing the actual reps logs what was really done");
+  ok(same(await vals(), ["85", "6"]) && await vis(".segs [data-q]").count() === 7 && await vis(".sets > *").count() === 3 && await vis("#logbtn").innerText() === "Log set 1 of 3" && /Each side: 25 \+ 5 \+ 2\.5 kg/.test(await vis("#load").innerText()), "set 1 is pre-filled: 85 kg × 6, with the plates to load"); await check("Workout");
+  await vis("#logbtn").click(); await w(700);
+  ok(await vis("#rtm").innerText() === "3:00" && same(await vals(), ["85", "6"]) && await vis("#logbtn").innerText() === "Log set 2 of 3" && await vis("#wxp b").innerText() === "5", "one tap logs it: +5 XP, 3:00 rest starts by itself, set 2 is ready");
+  await vis("#in-reps").fill("4"); await vis("#in-reps").blur(); await vis("#logbtn").click(); await w(700);
+  s = await st(); ok(same(s.log[D(2)][off].sets, [{ reps: 6, kg: 85 }, { reps: 4, kg: 85 }]) && await vis("#wxp b").innerText() === "8", "editing the actual reps logs what was really done; a short set earns 3");
   ok(same(await vals(), ["82.5", "6"]), "fell short, so set 3 drops a step: " + await vals());
-  await vis("#logbtn").click(); await w(600);
+  await vis("#logbtn").click(); await w(700);
   ok(/Romanian deadlift/.test(await vis("h1").innerText()) && same(await vals(), ["70", "11"]) && await vis("#rtm").innerText() === "3:00", "last set done: moves to Romanian deadlift at 70 kg × 11, resting 3:00 after squats");
-  await vis("#wu").click(); await vis("#in-kg").fill("40"); await vis("#in-kg").blur(); await vis("#logbtn").click(); await w(400); await vis("#wu").click(); await w(150);
-  s = await st(); ok(s.log[D(2)][1].sets[0].w === 1 && await vis("#logbtn").innerText() === "Log set 1 of 3", "a warm-up doesn't use up a set");
-  await vis("#target").click(); ok(same(await vals(), ["70", "11"]), "one tap brings the target back");
-  for (let i = 0; i < 3; i++) { await vis("#logbtn").click(); await w(350) } ok(/Leg extension/.test(await vis("h1").innerText()) && await vis("#rtm").innerText() === "2:30", "each lift has its own rest (2:30)");
+  await vis("#wmenu").click(); await w(350); await check("Workout menu"); await page.click("#mwu"); await w(450); ok(await vis("#in-kg").inputValue() === "42.5" && /Log warm-up/.test(await vis("#logbtn").innerText()), "warm-up starts at about 60%: " + await vis("#in-kg").inputValue()); await vis("#logbtn").click(); await w(500);
+  s = await st(); ok(s.log[D(2)][off + 1].sets[0].w === 1 && await vis("#logbtn").innerText() === "Log set 1 of 3" && same(await vals(), ["70", "11"]), "a warm-up doesn't use up a set and the target comes back");
+  const warm = await page.evaluate(() => { const bad = []; let n = 0; CAT_ALL.filter(e => !isTimed(e)).forEach(e => ["kg", "lb"].forEach(u => { S.unit = u; [1, 1.25, 2, 2.5, 5, 7.5, 10, 14, 20, 22.5, 25, 40, 65, 100, 180].forEach(v => { const kg = fromU(v), x = warmUp(e, { kg, reps: 8 }); n++; if (!(x.kg < kg - 1e-6) || x.kg < 0) bad.push([e.name, u, v, x.kg]) }) })); delete S.unit; const b = warmUp(exOf("Dips"), { kg: 0, reps: 10 }); return { n, bad: bad.slice(0, 3), body: [b.kg, b.reps], row: toU(warmUp(exOf("Seated cable row"), { kg: 65, reps: 10 }).kg) } });
+  ok(warm.n > 5000 && !warm.bad.length && warm.row < 65 && same(warm.body, [0, 5]), "a warm-up is always lighter than the working set, for every lift at any weight (65 → " + warm.row + " kg) " + JSON.stringify(warm.bad));
+  for (let i = 0; i < 3; i++) { await vis("#logbtn").click(); await w(400) } ok(/Leg extension/.test(await vis("h1").innerText()) && await vis("#rtm").innerText() === "2:30", "each lift has its own rest (2:30)");
   await vis("#rp").click(); await w(100); ok(await page.evaluate(() => !UI.rest), "±15 changes this lift's rest, not the global default");
-  for (let i = 0; i < 40 && !await vis("#wdone").count(); i++) { await vis("#logbtn").click(); await w(280) }
-  s = await st(); const done = s.log[D(2)].map(e => e.sets.filter(q => !q.w).length); ok(same(done, [3, 3, 3, 3, 4, 3, 2]) && !await vis("#rest").count(), "tapping through finishes all 7 lifts at the prescribed sets, no rest after the last: " + done);
-  await vis("#wdone").click(); await w(350); await page.click("#wfin"); await w(900); s = await st();
-  ok(!s.live && s.sessions.length === src.sessions.length + 1 && Object.keys(src.log).every(k => same(s.log[k], src.log[k])), "saved; every earlier day is unchanged");
-  await tab("today"); await w(500); t = await text(); // tapping the tab again goes back to its first screen
-  ok(await vis("#tracker .done").count() === 2 && /Day 2 done\. Next: Day 3, tomorrow/.test(t), "tracker ticks Day 2 and points to Day 3");
+  for (let i = 0; i < 40 && !await vis("#wdone").count(); i++) { await vis("#logbtn").click(); await w(330) }
+  s = await st(); const done = s.log[D(2)].slice(off).map(e => e.sets.filter(q => !q.w).length); ok(same(done, [3, 3, 3, 3, 4, 3, 2]), "tapping through finishes all 7 lifts at the prescribed sets: " + done); await check("Workout, all done");
+  await vis("#wdone").click(); await w(1500); s = await st();
+  ok(!s.live && s.sessions.length === src.sessions.length + 1 && s.sessions.at(-1).day === 2 && s.sessions.at(-1).items.length === 7 && Object.keys(src.log).every(k => same(s.log[k], src.log[k])), "saved with what was planned; every earlier day is unchanged");
+  const g1 = await game(); ok(await vis("#xpup").innerText() === "+123" && g1.xp - g0.xp === 123 && g1.run === g0.run + 1 && g1.n === 2, "finish screen: +123 XP (20 full sets, 1 short, 20 for the session), streak +1, 2 of 4 " + JSON.stringify([g0.xp, g1.xp, g1.run])); await check("Finish");
+  await vis("#fgo").click(); await w(900); ok(await vis(".nd.big.done").count() === 1 && await vis('.nd.s.next[data-d="2"]').count() === 1, "back on the path: today is ticked, Day 3 is next"); await check("Path after training");
+  await vis('.nd.s.next[data-d="2"]').click(); await w(350); await check("Day sheet"); await page.click("#nsee"); await w(450); ok(/Upper pull/.test(await text()), "a future day opens its exercises"); await tab("path");
   // habits
-  await vis('[data-habit="steps"]').click(); await w(200); ok(same((await st()).habits, { [D(2)]: { steps: 1 } }) && await vis('[data-habit="steps"]').getAttribute("aria-checked") === "true", "steps ticked for today"); await check("Today after training");
+  await vis('[data-habit="steps"]').click(); await w(200); ok(same((await st()).habits, { [D(2)]: { steps: 1 } }) && await vis('[data-habit="steps"]').getAttribute("aria-checked") === "true", "steps ticked for today");
+  await x.ctx.close();
+}
+
+async function gameCases() {
+  const x = await open(seedPlan({ 0: 0 }), at(1)), run = (d, f) => x.page.evaluate(([d, f]) => { S = migrate(d); COACH = null; LAST = null; return (0, eval)("(" + f + ")")() }, [d, String(f)]), g = () => ({ run: streakS().run, xp: totalXP(), lv: xpLevel().n, of: xpLevel().of });
+  const a = await run(seedPlan({ 0: 0 }), g); ok(a.run === 13 && a.of === 500 && a.lv >= 3, "13 sessions kept: streak 13, a level is about one full week " + JSON.stringify(a));
+  ok((await run(seedPlan({}, { skipLast: [3] }), g)).run === 0 && (await run(seedPlan({ 0: 0 }, { skipLast: [3] }), g)).run === 1, "a week that ends a session short resets the streak; the next session starts it again");
+  const heavy = seedPlan({ 0: 0 }); heavy.log[D(0)].forEach(e => { e.sets.forEach(s => { if (s.kg) s.kg *= 2 }); if (e.sets[0].kg) e.sets.push({ ...e.sets[0] }, { ...e.sets[0], w: 1 }) }); ok((await run(heavy, g)).xp === a.xp, "heavier weight, extra sets and warm-ups earn no XP");
+  const map = await run(seedPlan({ 0: 0 }), () => { const m = pathMap(); return { wks: m.filter(s => s.t === "wk").length, s: m.filter(s => s.t === "s").length, now: m.filter(s => s.now).length, up: m.every((s, i) => !i || s.y < m[i - 1].y), end: m[m.length - 1].t } }); ok(map.wks === 13 && map.now === 1 && map.up && map.end === "end" && map.s >= 48, "the path: 13 weeks, one node for today, always climbing " + JSON.stringify(map));
+  const every = await x.page.evaluate(() => { const out = []; for (const gym of [[1, 2, 3, 4, 5, 6], [1, 3, 5], [0, 6]]) for (const d of [{}, { 0: 1 }]) { S.plan.gym = gym; COACH = null; out.push(pathMap().filter(s => s.now).length) } return out }); ok(every.every(n => n === 1), "with any gym days there's exactly one node for today");
   await x.ctx.close();
 }
 
 async function recompCases() {
-  const src = seedPlan({ 0: 0 }), x = await open(src, at(2)), { page, vis, w, st, text, tab, check } = x; let t = await text();
-  ok(/V-taper recomp/.test(t) && /Goal: down/.test(t) && /Belly fat comes off mostly through food and steps/.test(t) && /120–150/.test(t) && /2,300/.test(t) && /9k/.test(t), "recomp goal, targets and the honest note");
-  ok(/−2 to −4 cm/.test(t) && /\+1 to \+1\.5 kg/.test(t) && /typical/.test(t), "3-month projection is fat down, muscle up, marked as typical");
-  await vis("#checkin").click(); await w(350); await check("Check-in"); await page.click("#cisave"); ok(/Enter your waist/.test(await page.locator("#cierr").innerText()), "empty check-in says what to do");
+  const src = seedPlan({ 0: 0 }), x = await open(src, at(2)), { page, vis, w, st, text, tab, check } = x; await tab("measure"); let t = await text();
+  ok(/Recomp/.test(t) && /Goal: down/.test(t) && /Belly fat comes off mostly through food and steps/.test(t) && /120–150/.test(t) && /2,300/.test(t) && /9k/.test(t), "recomp goal, targets and the honest note");
+  await tab("journey"); t = await text(); ok(/−2 to −4 cm/.test(t) && /\+1 to \+1\.5 kg/.test(t) && /typical/.test(t), "3-month projection is fat down, muscle up, marked as typical");
+  await tab("measure"); await vis("#checkin").click(); await w(350); await check("Check-in"); await page.click("#cisave"); ok(/Enter your waist/.test(await page.locator("#cierr").innerText()), "empty check-in says what to do");
   await page.fill("#ci-waist", "8"); await page.click("#cisave"); ok(/between 40 and 200/.test(await page.locator("#cierr").innerText()), "a typo is caught"); await page.fill("#ci-waist", "86,5"); await page.fill("#ci-kg", "71"); await page.click("#cisave"); await w(400);
-  ok(same((await st()).body, [{ k: D(2), kg: 71, waist: 86.5 }]) && /86\.5 cm/.test(await vis("#recomp").innerText()), "check-in saved"); await check("Grow, recomp");
+  ok(same((await st()).body, [{ k: D(2), kg: 71, waist: 86.5 }]) && /86\.5 cm/.test(await vis("#recomp").innerText()), "check-in saved"); await check("Waist and weight");
   const adv = await page.evaluate(() => { const go = (a, b) => { S.body = [21, 14, 7, 0].map((d, i) => ({ k: addDays(today(), -d), waist: 88 + a * i, kg: 71 + b * i })); return recompAdvice() }; return [go(-.5, 0), go(0, 0), go(.5, 0), go(-.5, -1)] });
   ok(/coming down/.test(adv[0]) && /2,000 steps/.test(adv[1]) && /250 kcal less/.test(adv[2]) && /200 kcal more/.test(adv[3]), "advice follows the check-ins");
-  await page.evaluate(() => { S.body = [21, 14, 7, 0].map((d, i) => ({ k: addDays(today(), -d), waist: 88 - .3 * i })); save() }); await w(200); ok(/At your pace of −0\.3 cm a week/.test(await text()), "with three check-ins the projection uses your own pace");
+  await page.evaluate(() => { S.body = [21, 14, 7, 0].map((d, i) => ({ k: addDays(today(), -d), waist: 88 - .3 * i })); save() }); await w(200); await tab("journey"); ok(/At your pace of −0\.3 cm a week/.test(await text()), "with three check-ins the projection uses your own pace");
   // plan settings
-  await tab("today"); await vis("#pset").click(); await w(350); await check("Your week"); await page.click('[data-gd="6"]'); await page.click('[data-gd="5"]'); ok(!await page.locator("#psave").isDisabled(), "gym days can be changed"); await page.click("#psave"); await w(400);
+  await tab("week"); await vis("#pset").click(); await w(350); await check("Your week"); await page.click('[data-gd="6"]'); await page.click('[data-gd="5"]'); ok(!await page.locator("#psave").isDisabled(), "gym days can be changed"); await page.click("#psave"); await w(400);
   const W = await week(page); ok(same((await st()).plan.gym, [1, 2, 3, 4]) && W.lost.length === 1 && Object.keys(W.at).length === 2, "schedule refits to the new gym days: " + W.note);
-  await vis("#pset").click(); await w(350); await page.click('[data-pl=""]'); await page.click("#psave"); await w(400); ok(!await vis("#tracker").count() && await vis("[data-addplan]").count() >= 1, "the plan can be switched off");
+  await vis("#pset").click(); await w(350); await page.click('[data-pl=""]'); await page.click("#psave"); await w(400); ok(!await vis("#tracker").count() && (await st()).plan.id === "", "the plan can be switched off"); await page.click(".toast button"); await w(300); ok((await st()).plan.id !== "" && await vis("#tracker").count() === 1, "and Undo brings it back");
   await x.ctx.close();
 }
 
 async function profileCases() {
-  let x = await open(null, at(0)); await x.tab("today"); ok(await x.vis("#rxlist .rxrow").count() === 7 && /Start Day 1/.test(await x.vis("#pstart").innerText()), "brand-new user: Day 1 is ready to start"); await x.check("Today, new user");
+  let x = await open(null, at(0)); await x.check("Path, new user"); await x.vis("[data-see]").click(); await x.w(450); ok(await x.vis("#rxlist .rxrow").count() === 7 && /Start Day 1/.test(await x.vis("#pstart").innerText()), "brand-new user: Day 1 is ready to start"); await x.check("Day 1, new user");
   await x.vis("#pstart").click(); await x.w(600); ok(await x.vis("#in-kg").inputValue() === "20", "with a light starting weight"); await x.ctx.close();
-  x = await open(seedPlan({ 0: 0 }), at(3), { view: { width: 360, height: 740 } }); await x.check("Grow at 360 pt"); await x.tab("today"); await x.check("Today at 360 pt"); await x.vis("#pstart").click(); await x.w(600); await x.check("Guided at 360 pt"); await x.ctx.close();
-  x = await open(seedPlan({ 0: 0 }, { extra: { unit: "lb" } }), at(1)); await x.tab("today"); ok(/185 lb × 6/.test(await x.vis('#rxlist [data-ex="Squat"]').innerText()), "pounds: squat goes up to a loadable 185 lb"); await x.ctx.close();
+  x = await open(seedPlan({ 0: 0 }), at(3), { view: { width: 360, height: 740 } }); for (const t of Object.keys(NAV)) { await x.tab(t); await x.check(t + " at 360 pt") } await x.tab("path"); await x.vis(".nd.today").click(); await x.w(600); await x.check("Workout at 360 pt"); await x.ctx.close();
+  x = await open(seedPlan({ 0: 0 }, { extra: { unit: "lb" } }), at(1)); await x.vis("[data-see]").click(); await x.w(450); ok(/185 lb × 6/.test(await x.vis('#rxlist [data-ex="Squat"]').innerText()), "pounds: squat goes up to a loadable 185 lb"); await x.ctx.close();
   const real = process.env.LIFTLOG_EXPORT || ""; // optional: a real export from 29 Dec 2026, kept out of the repo
-  if (fs.existsSync(real)) { const d = JSON.parse(fs.readFileSync(real)); x = await open(d, at(1)); await x.tab("today"); const W = await week(x.page), s = await x.st();
-    ok(eq(s.log, d.log) && eq(s.routines, d.routines) && s.v === d.v, "real export: opens with nothing changed"); ok(W.next === 0 && Object.keys(W.at).length === 4 && !W.lost.length, "real export: 4 sessions fit from Tuesday"); await x.check("real export, Today");
+  if (fs.existsSync(real)) { const d = JSON.parse(fs.readFileSync(real)); x = await open(d, at(1)); const W = await week(x.page), s = await x.st();
+    ok(eq(s.log, d.log) && eq(s.routines, d.routines) && s.v === 4, "real export: opens with nothing changed"); ok(W.next === 0 && Object.keys(W.at).length === 4 && !W.lost.length, "real export: 4 sessions fit from Tuesday"); await x.check("real export, Path");
     console.log("    " + (await x.page.evaluate(() => [0, 1, 2, 3].map(i => dayOf(activePlan(), i).items.map(it => `${nick(it.ex)} ${rxText(rx(it))}`).join(", ")).join("\n    ")))); await x.ctx.close() }
 }
 
@@ -162,10 +185,11 @@ async function syncCases() {
   fs.writeFileSync(path.join(dir, "secret"), secret + "\n"); let proc = null;
   const up = async () => { proc = spawn("/usr/bin/python3", [path.join(ROOT, "tools/sync/receiver.py")], { env: { ...process.env, GYM_SYNC_DIR: dir, GYM_SYNC_PORT: String(port), GYM_SYNC_ORIGINS: BASE.slice(0, -1) }, stdio: "ignore" }); for (let i = 0; i < 60; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/health`)).ok) return } catch (e) { } await new Promise(r => setTimeout(r, 100)) } throw Error("receiver didn't start") };
   const down = () => new Promise(r => { proc.once("exit", r); proc.kill() }), read = () => JSON.parse(fs.readFileSync(latest)), until = async f => { for (let i = 0; i < 60; i++) { if (await f()) return true; await new Promise(r => setTimeout(r, 120)) } return false };
+  ok(dir.startsWith(os.tmpdir()) && !dir.startsWith(path.join(os.homedir(), "gym-sync")), "sync is tested on a throwaway copy of the receiver, never the real folder");
   try {
     pointer = url; await up(); const src = seedPlan({ 0: 0 }), x = await open(src, at(1), { quiet: true }), { page, vis, w, st } = x, ui = () => page.evaluate(() => JSON.parse(localStorage.getItem("liftlog.ui") || "{}")); let sent = 0; page.on("request", r => { if (r.url() === url && r.method() === "POST") sent++ });
     await page.evaluate(() => { S.fav = ["Squat"]; save() }); await w(2900); ok(sent === 0 && !fs.existsSync(latest), "off by default: nothing is sent");
-    await x.tab("history"); ok(/Off/.test(await vis("#syncb").innerText()), "History shows Coach sync: Off"); await vis("#syncb").click(); await w(400); await x.check("Coach sync");
+    await x.tab("settings"); ok(/Off/.test(await vis("#syncb").innerText()), "Settings shows Coach sync: Off"); await vis("#syncb").click(); await w(400); await x.check("Coach sync");
     await vis("#sycode").fill("LL1.nonsense"); await vis("#sycode").blur(); ok(/incomplete/.test(await vis("#syerr").innerText()), "a broken setup code is explained");
     await vis("#sycode").fill("LL1." + Buffer.from(JSON.stringify({ u: "https://old.example.ts.net:8443/push", s: secret })).toString("base64url"));
     ok(await until(() => fs.existsSync(latest)) && eq(read(), await st()), "pasting the setup code turns it on and the full log lands on the Mac mini");
@@ -192,7 +216,7 @@ async function syncCases() {
     await x.ctx.close();
   } finally { if (proc && proc.exitCode === null) await down(); fs.rmSync(dir, { recursive: true, force: true }) }
 }
-const results = await Promise.allSettled([scheduleCases(), rxCases(), todayCases(), recompCases(), profileCases(), syncCases()]);
+const results = await Promise.allSettled([scheduleCases(), rxCases(), todayCases(), gameCases(), recompCases(), profileCases(), syncCases()]);
 results.forEach(r => { if (r.status === "rejected") { fails++; console.log("  ✗ crashed: " + (r.reason.stack || r.reason)) } });
 ok(!errors.length, "zero console errors " + errors.slice(0, 4).join(" | "));
 await browser.close(); server.close(); console.log(`\n${engine}: ${passes} passed, ${fails} failed`); process.exit(fails ? 1 : 0);

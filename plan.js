@@ -1,7 +1,7 @@
 "use strict";
 /* Lift Log weekly coach (v6): the plan for this week, today's exact prescription, recomp targets and check-ins.
    Schedule and prescriptions are worked out from the log every time; nothing here rewrites a logged set.
-   Stored, all optional: S.plan {id, gym:[weekdays], start, steps, marks:{monday:{day:1|0}}}, S.body [{k, kg?, waist?}], S.habits {day:{steps,protein}}.
+   Stored, all optional: S.plan {id, gym:[weekdays], start, steps, marks:{monday:{day:1|0}}, skip, lead, prev}, S.body [{k, kg?, waist?}], S.habits {day:{steps,protein}}.
    Loaded before app.js, so nothing here may touch app.js names at load time. */
 
 const DEF_PLAN = "vtaper-4", DEF_GYM = [1, 2, 3, 4, 5, 6], DEF_STEPS = 9000;
@@ -30,10 +30,10 @@ const listText = xs => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") 
 
 // ---------------------------------------------------------------- what's done this week
 function matchDay(r, names) { // which lifts of this plan day were logged: the exact lift, or the same movement for the same muscle
-  const lifts = r.items.filter(it => exOf(it.ex).kind === "w"), used = new Set(), left = [];
-  lifts.forEach(it => { if (names.includes(it.ex) && !used.has(it.ex)) used.add(it.ex); else left.push(exOf(it.ex)) });
-  left.forEach(e => { const p = pattern(e), n = p && names.find(n => !used.has(n) && pattern(exOf(n)) === p && exOf(n).m[0] === e.m[0]); if (n) used.add(n) });
-  return { used, n: used.size, of: lifts.length };
+  const lifts = r.items.filter(it => exOf(it.ex).kind === "w"), used = new Set(), left = [], map = new Map(); // map: planned lift -> the name it was logged under
+  lifts.forEach(it => { if (names.includes(it.ex) && !used.has(it.ex)) { used.add(it.ex); map.set(it.ex, it.ex) } else left.push(exOf(it.ex)) });
+  left.forEach(e => { const p = pattern(e), n = p && names.find(n => !used.has(n) && pattern(exOf(n)) === p && exOf(n).m[0] === e.m[0]); if (n) { used.add(n); map.set(e.name, n) } });
+  return { used, map, n: used.size, of: lifts.length };
 }
 function planDone(p, mon) { // {done:{day:{k}}, part:{day:{k,n,of}}}: a day counts once at least half its lifts are logged on one date
   const C = coach(), key = "plan:" + p.id + mon; if (C.cache.has(key)) return C.cache.get(key);
@@ -42,17 +42,18 @@ function planDone(p, mon) { // {done:{day:{k}}, part:{day:{k,n,of}}}: a day coun
     const k = addDays(mon, d); if (k > today()) break;
     let names = [...new Set((S.log[k] || []).filter(en => en.sets.length && exOf(en.ex).kind === "w").map(en => en.ex))];
     if (S.live && k === today()) { const q = new Set(S.live.q.map(it => it.ex)); names = names.filter(n => !q.has(n)) } // still being done
-    const rids = new Set(S.sessions.filter(x => x.k === k).map(x => x.rid));
+    const ses = S.sessions.filter(x => x.k === k), rids = new Set(ses.map(x => x.rid));
+    const plannedOn = i => { const x = ses.filter(x => x.items && x.plan === p.id && x.day === i + 1).pop(); return x ? x.items : null }; // what was planned that day, so later edits to the routine don't rewrite it
     for (;;) {
       let best = null;
       days.forEach((r, i) => {
         if (done[i] || marks[i] === 0) return;
-        const m = matchDay(r, names), own = r.id && rids.has(r.id);
-        if (m.n * 2 < m.of || !m.n) { if (own && m.n) part[i] = { k, n: m.n, of: m.of }; return }
-        const rank = (own ? 10 : 0) + m.n / m.of; if (!best || rank > best.rank) best = { i, rank, m };
+        const items = plannedOn(i), m = matchDay(items ? { items } : r, names), own = !!items || (r.id && rids.has(r.id));
+        if (m.n * 2 < m.of || !m.n) { if (own && m.n) part[i] = { k, n: m.n, of: m.of, map: m.map, items }; return }
+        const rank = (own ? 10 : 0) + m.n / m.of; if (!best || rank > best.rank) best = { i, rank, m, items };
       });
       if (!best) break;
-      done[best.i] = { k }; names = names.filter(n => !best.m.used.has(n));
+      done[best.i] = { k, map: best.m.map, items: best.items }; names = names.filter(n => !best.m.used.has(n));
     }
   }
   days.forEach((r, i) => { if (marks[i] && !done[i]) done[i] = { k: null }; if (done[i]) delete part[i] });
@@ -60,7 +61,7 @@ function planDone(p, mon) { // {done:{day:{k}}, part:{day:{k,n,of}}}: a day coun
 }
 const planStarted = p => !!S.plan || S.routines.some(r => r.plan === p.id);
 function planOrder(p, mon) { // the plan's own order; sessions that didn't fit last week go first, so none is ever lost
-  const all = p.days.map((d, i) => i); if (!planStarted(p)) return all;
+  const all = leadFirst(p.days.map((d, i) => i)); if (!planStarted(p)) return all;
   const last = planDone(p, addDays(mon, -7)).done, n = Object.keys(last).length;
   return n && n < all.length ? [...all.filter(i => !last[i]), ...all.filter(i => last[i])] : all;
 }
@@ -90,7 +91,8 @@ function planWeek() { // everything the screens need to know about this week
   const t = today(), mon = monday(t), { done, part } = planDone(p, mon), order = planOrder(p, mon), gym = new Set(gymDays()), maxRun = p.run || 2;
   const doneOn = new Set(Object.values(done).map(d => d.k).filter(Boolean));
   const week = Array.from({ length: 7 }, (_, d) => addDays(mon, d)), open = week.filter(k => gym.has(kdate(k).getDay()));
-  const slots = open.filter(k => k > t || (k === t && !doneOn.has(t))), rem = order.filter(i => !done[i]);
+  const skip = S.plan && S.plan.skip === t; // today was moved by hand
+  const slots = open.filter(k => k > t || (k === t && !doneOn.has(t) && !skip)), rem = order.filter(i => !done[i]);
   let run = 0; if (slots.length) for (let k = addDays(slots[0], -1); doneOn.has(k); k = addDays(k, -1)) run++;
   let keep = rem, lost = [], why = "";
   if (rem.length > slots.length) { // too few days left: the most important sessions get them, the rest lead next week
@@ -165,7 +167,7 @@ function startPlanDay(i) {
 }
 function markDay(i, on) {
   const mon = monday(today()), was = JSON.stringify(S.plan || null), m = Object.assign({}, S.plan && S.plan.marks), w = Object.assign({}, m[mon]);
-  w[i] = on ? 1 : 0; m[mon] = w; haptic(12); setPlan({ marks: m });
+  w[i] = on ? 1 : 0; m[mon] = w; haptic(12); flipPath(() => setPlan({ marks: m }));
   toast(`${dayName(i)} marked ${on ? "done" : "not done"}`, ["Undo", () => { const o = JSON.parse(was); if (o) S.plan = o; else delete S.plan; save() }]);
 }
 function tracker(W) { // Day 1 ✓ · Day 2 today · Day 3 Thu · Day 4 Sat
@@ -174,32 +176,15 @@ function tracker(W) { // Day 1 ✓ · Day 2 today · Day 3 Thu · Day 4 Sat
     return `<button data-pday="${i}" class="${d ? "done" : now ? "now" : lost ? "lost" : ""}" aria-label="${dayName(i)}, ${esc(dayTitle(dayOf(W.p, i)))}: ${d ? "done " : ""}${when}"><i class="num">${d ? I.check : i + 1}</i><b>${esc(W.p.days[i].short || dayName(i))}</b><span>${when}</span></button>` }).join("")}</div>`;
 }
 const bindTracker = el => el.querySelectorAll("[data-pday]").forEach(b => b.onclick = () => push(PlanDayScreen(+b.dataset.pday)));
-function weekHTML(W) { return `<div class="sec">This week<button class="link" id="pset">Edit</button></div>${tracker(W)}<p class="sub num" id="wnote" style="margin:10px 0 0">${esc(weekNote(W))}</p>` }
-function sessionHTML(W) { // the one raised card on Today: what to do now
-  const i = W.next, r = dayOf(W.p, i), part = W.part[i];
-  const kick = W.isToday ? `Today · ${dayName(i)} of ${W.n}` : W.doneToday != null ? `${dayName(W.doneToday)} done. Next: ${dayName(i)}, ${whenText(W.nextK)}` : `Rest day. Next: ${dayName(i)}, ${whenText(W.nextK)}`;
-  return `<div class="card action" id="session"><div class="kick">${esc(kick)}</div><div class="at">${esc(dayTitle(r))}</div><p class="num">${esc(part ? `Started ${whenText(part.k) === "today" ? "today" : relDay(part.k)}: ${part.n} of ${part.of} lifts done. ` : "")}${esc(rxMeta(r.items))}</p><button class="btn${W.isToday ? "" : " ghost"}" id="pstart">${W.isToday ? `Start ${dayName(i)}` : `Do ${dayName(i)} now`}</button></div>
-    <div class="list" id="rxlist">${rxRows(r.items)}</div>`;
-}
-function planTop() { const W = planWeek(); return !W ? "" : weekHTML(W) + (S.live ? "" : sessionHTML(W)) + habitsHTML() }
-function bindPlanTop(el) {
-  const W = planWeek(); if (!W) return; const q = id => el.querySelector(id);
-  bindTracker(el); q("#pset").onclick = planSheet; if (q("#pstart")) q("#pstart").onclick = () => startPlanDay(W.next); bindHabits(el);
-}
-function planAction() { // "This week's move" on Grow, when a plan runs the week
-  const W = planWeek(); if (!W) return null; const i = W.next, r = dayOf(W.p, i), see = { cta: `See ${dayName(i)}`, run: () => push(PlanDayScreen(i)) };
-  if (W.isToday) return { id: "plan", title: `Today: ${dayTitle(r)}`, why: `${weekNote(W)}`, cta: `Start ${dayName(i)}`, run: () => startPlanDay(i) };
-  return { id: "plan", title: W.nextWeek && !W.rem.length ? "Week done. Recover well." : W.doneToday != null ? `${dayName(W.doneToday)} done. ${dayName(i)} is ${whenText(W.nextK)}.` : `Rest day. ${dayName(i)} is ${whenText(W.nextK)}.`, why: weekNote(W), ...see };
-}
 function PlanDayScreen(i) {
   const p = activePlan();
   return { title: dayName(i), back: backLabel(), dock: true, action: { label: "More", icon: I.more, fn: () => planDayMenu(i) }, render(s) {
     const W = planWeek(); if (!W || W.p !== p) { s.body.innerHTML = '<div class="card empty"><b>This plan is no longer active</b></div>'; s.dock.innerHTML = ""; return }
     const r = dayOf(p, i), d = W.done[i], k = W.at[i];
     s.body.innerHTML = `<h1 class="large">${esc(dayTitle(r))}</h1><div class="sub num">${dayName(i)} · ${d ? "Done" + (d.k ? " " + (d.k === today() ? "today" : relDay(d.k)) : "") : W.lost.includes(i) ? "Leads next week" : "Planned " + whenText(k)}</div><div class="sub num">${esc(rxMeta(r.items))}</div>
-      <div class="list" id="rxlist" style="margin-top:14px">${rxRows(r.items, true)}</div><p class="cap">Targets come from your last session of each lift. They update as you log.</p>`;
+      <div class="list" id="rxlist" style="margin-top:14px">${rxRows(r.items, true)}</div><p class="cap">Targets come from your last session of each lift. They update as you log.</p>${W.next === i && W.isToday && !S.live && !d ? '<button class="link" id="cant">Can\'t train today?</button>' : ""}`;
     s.dock.innerHTML = `<button class="btn" id="pstart">${S.live ? "Resume workout" : d ? `Do ${dayName(i)} again` : `Start ${dayName(i)}`}</button>`;
-    s.dock.querySelector("#pstart").onclick = () => S.live ? openWorkout() : startPlanDay(i); bindExRows(s.body);
+    s.dock.querySelector("#pstart").onclick = () => S.live ? openWorkout() : startPlanDay(i); bindExRows(s.body); const ct = s.body.querySelector("#cant"); if (ct) ct.onclick = () => cantSheet(i);
   } };
 }
 function planDayMenu(i) {
@@ -222,7 +207,9 @@ function planSheet() { // plan, gym days, steps
     sh.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => { id = b.dataset.pl; haptic(5); paint() });
     sh.querySelectorAll("[data-gd]").forEach(b => b.onclick = () => { const d = +b.dataset.gd; gym.has(d) ? gym.delete(d) : gym.add(d); haptic(5); paint() });
     sh.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { steps = Math.max(2000, Math.min(25000, steps + +b.dataset.st)); haptic(5); paint() });
-    sh.querySelector("#psave").onclick = () => { closeSheet(); haptic(12); setPlan({ id, gym: [...gym].sort(), steps }); toast("Week saved") };
+    sh.querySelector("#psave").onclick = () => { closeSheet(); haptic(12); const was = JSON.stringify(S.plan || null), old = (activePlan() || {}).id || "", prev = S.plan && S.plan.prev, o = { id, gym: [...gym].sort(), steps };
+      if (id !== old) { if (old) o.prev = old; if (id && id !== (old || prev)) { o.start = today(); delete (S.plan || {}).lead } } // a different plan starts its own 13 weeks; the log is never touched
+      flipPath(() => setPlan(o)); toast(id && id !== old && o.start ? "New plan. Its 13 weeks start now" : "Week saved", ["Undo", () => { const x = JSON.parse(was); if (x) S.plan = x; else delete S.plan; save() }]) };
   });
 }
 
@@ -259,7 +246,7 @@ function recompHTML() {
     <div class="list" id="recomp">${row("Waist", w, v => fmt(v) + " cm", ["cm", 1], "Goal: down")}${row("Body weight", b, v => wt(v), [unit(), uf()], "Goal: about level")}</div>
     <p class="sub num" id="radvice" style="margin:10px 0 0">${esc(recompAdvice())}</p>${due ? `<button class="btn ghost" id="checkin" style="margin-top:12px">${last ? "Do this week's check-in" : "Do your first check-in"}</button>` : ""}
     <div class="trio" id="rtargets" style="margin-top:18px"><div><b class="num">${t.kcal.toLocaleString("en")}</b><span>kcal a day</span></div><div><b class="num">${t.lo}–${t.hi}</b><span>g protein</span></div><div><b class="num">${shortNum(t.steps)}</b><span>steps a day</span></div></div>
-    <p class="cap" style="color:var(--mute);margin-left:0">Belly fat comes off mostly through food and steps, and nobody can choose where it goes first. This app guides the training. Calories are an estimate of maintenance for ${wt(t.kg)}${t.known ? "" : ", until you check in"}. Not medical advice.</p>`;
+    <p class="cap" style="color:var(--mu);margin-left:0">Belly fat comes off mostly through food and steps, and nobody can choose where it goes first. This app guides the training. Calories are an estimate of maintenance for ${wt(t.kg)}${t.known ? "" : ", until you check in"}. Not medical advice.</p>`;
 }
 function bindRecomp(el) { el.querySelectorAll("[data-checkin],#checkin").forEach(b => b.onclick = checkinSheet) }
 function recompProjection() { // rows above the lifts under "In 3 months"
