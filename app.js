@@ -22,7 +22,7 @@ const EQUIP_LABEL = { barbell: "Barbell", "ez bar": "EZ bar", dumbbell: "Dumbbel
   none: "No equipment", kettlebell: "Kettlebell", bands: "Bands", other: "Other", ball: "Exercise ball", "med ball": "Medicine ball", "foam roller": "Foam roller" };
 const IMG_CDN = "https://cdn.jsdelivr.net/gh/yuhonas/free-exercise-db@main/exercises/";
 
-const APP_V = "7.0.1", DATA_V = 4;
+const APP_V = "7.0.2", DATA_V = 4;
 const KEY = "liftlog.v1", UIKEY = "liftlog.ui";
 // Safety copies, never sent anywhere: the last good log (refreshed on every open), the log as it was before v7, and anything that couldn't be read.
 const BAK = "liftlog.v1.backup", OLD = "liftlog.v1.before-v7", BAD = "liftlog.v1.unreadable";
@@ -305,7 +305,23 @@ function beep() {
 // ---------------------------------------------------------------- navigation (one stack per tab)
 const TABS = [["path", "Path"], ["progress", "Progress"], ["coach", "Coach"], ["you", "You"]];
 const stacks = {}; let tab = "path";
-const root = document.getElementById("root");
+const shell = document.getElementById("root"), root = document.createElement("div"); root.id = "screens"; shell.appendChild(root);
+
+// Installed on an iPhone with the see-through status bar, iOS can report a viewport shorter than the screen it paints.
+// Everything pinned to the bottom then floats above it, so give the shell the real screen height. Everywhere else --app-h stays 100%.
+function shellHeight({ standalone, sw, sh, iw, ih, sat, sab }) {
+  if (!standalone || !sat || iw !== sw) return 0; // not installed, not drawn under the status bar, or not upright and full width
+  const gap = sh - ih; return gap >= 0 && gap <= sat + sab + 8 ? sh : 0;
+}
+const satProbe = document.createElement("div"); satProbe.style.cssText = "position:fixed;top:0;left:0;width:0;visibility:hidden;pointer-events:none;box-sizing:content-box;height:var(--sat);padding-bottom:var(--sab)"; document.body.appendChild(satProbe);
+function fitShell() {
+  const c = getComputedStyle(satProbe), h = shellHeight({ standalone: navigator.standalone === true, sw: screen.width, sh: screen.height, iw: innerWidth, ih: innerHeight, sat: parseFloat(c.height) || 0, sab: parseFloat(c.paddingBottom) || 0 });
+  if (h) document.documentElement.style.setProperty("--app-h", h + "px"); else document.documentElement.style.removeProperty("--app-h");
+}
+fitShell();
+["resize", "orientationchange", "pageshow"].forEach(e => addEventListener(e, fitShell));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) fitShell() });
+[100, 600, 2000].forEach(t => setTimeout(fitShell, t)); // iOS settles the insets a moment after launch
 
 function makeScreen(def) {
   const el = document.createElement("div"); el.className = "screen" + (def.cls ? " " + def.cls : "") + (def.dock ? " has-dock" : "") + (def.hideTabs ? " notab" : "");
@@ -404,8 +420,8 @@ function toast(msg, action) {
   toastEl.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action[0])}</button>` : ""}`;
   toastEl.classList.toggle("has", !!action); toastEl.classList.remove("win");
   if (action) toastEl.querySelector("button").onclick = () => { toastEl.classList.remove("on"); action[1]() };
-  const s = stacks[tab] && topS(), d = s && s.dock && s.dock.parentNode.getBoundingClientRect(), tb = document.querySelector(".tabbar"), open = sheet && sheet.classList.contains("on");
-  toastEl.style.bottom = (open ? 24 : innerHeight - Math.min(d && d.height ? d.top : innerHeight, tb && !document.body.classList.contains("notabs") ? innerHeight - tb.offsetHeight : innerHeight) + 14) + "px"; // just above the buttons, never over them
+  const s = stacks[tab] && topS(), d = s && s.dock && s.dock.parentNode.getBoundingClientRect(), tb = document.querySelector(".tabbar"), H = shell.offsetHeight, open = sheet && sheet.classList.contains("on");
+  toastEl.style.bottom = `calc(100% - var(--app-h) + ${(open ? 24 : H - Math.min(d && d.height ? d.top : H, tb && !document.body.classList.contains("notabs") ? H - tb.offsetHeight : H) + 14)}px)`; // just above the buttons, never over them
   toastEl.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove("on"), action ? 4500 : 2200);
 }
 
@@ -1439,7 +1455,7 @@ async function boot() {
   document.body.append(hap, scrim, sheet, toastEl);
   const tb = document.createElement("nav"); tb.className = "tabbar"; tb.setAttribute("aria-label", "Main");
   tb.innerHTML = `<div class="in">${TABS.map(([k, l]) => `<button data-t="${k}" aria-label="${l}">${G[k]}<span>${l}</span></button>`).join("")}</div>`;
-  document.body.appendChild(tb);
+  shell.appendChild(tb);
   tb.querySelectorAll("button").forEach(b => b.onclick = () => { haptic(4); switchTab(b.dataset.t) });
   const defs = { path: PathScreen, progress: ProgressHome, coach: CoachScreen, you: YouScreen };
   Object.entries(defs).forEach(([k, def]) => { const el = document.createElement("section"); el.className = "stack"; root.appendChild(el); stacks[k] = { el, list: [] }; const s = makeScreen(def); stacks[k].list.push(s); el.appendChild(s.el) });

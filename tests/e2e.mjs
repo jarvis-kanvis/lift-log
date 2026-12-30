@@ -66,7 +66,7 @@ async function run(browserType, ctxOpts, label, launchOpts = {}) {
   ok(s.log[day(9)][1].ex === "Bent over two-arm long bar row" && s.fav[0] === "Alternating kettlebell row", "v2.0 title-case names renamed to sentence case in log and favourites");
   ok(await page.evaluate(() => CAT_ALL.filter(e => !e.custom && !e.pop && /\s[A-Z][a-z]/.test(e.name.replace(/\b(Arnold|Zottman|Romanian|Russian|Turkish|Bulgarian|Smith|Jefferson|Bradford|Rocky|Cuban|Saxon|Pallof|Atlas|Gironda|Zercher|Hindu|Spider|Yates|Scott|Anderson|Svend)\b/g, ""))).length) === 0, "exercise names in sentence case (acronyms and proper names kept)");
   const tbBg = await page.evaluate(() => getComputedStyle(document.querySelector(".tabbar")).backgroundColor);
-  ok(tbBg === "rgb(15, 19, 24)" || tbBg === "rgb(243, 245, 247)", "tab bar is opaque (" + tbBg + ")");
+  ok(tbBg === "rgb(26, 33, 42)" || tbBg === "rgb(255, 255, 255)", "tab bar is opaque (" + tbBg + ")");
   await go("week"); ok(await vis(".pd").count() >= 7, "the week shows 7 days");
   await go("history");
   await page.waitForTimeout(350);

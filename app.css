@@ -6,14 +6,14 @@
   --acc:#b8f23d;--acc2:rgba(184,242,61,.18);--pri:#b8f23d;--prid:#7fae1d;--pritx:#0f1318;--fill:#b8f23d;--fill2:#5f8226;
   --warn:#f2b04a;--bad:#ff8a82;--steel:#8f9cab;--s2d:#1c232c;--fire:#ff9f43;--ice:#8fd3ff;--iced:#2b4a60;--ices:#1b3040;
   --sets:#ff6f91;--cardio:#5fd8ef;
-  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--nav:48px;--tb:calc(58px + var(--sab));
+  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--nav:48px;--tbh:calc(58px + var(--sab));--app-h:100%;
   --ease:cubic-bezier(.2,.8,.2,1);--num:Plate,"Arial Narrow",sans-serif;--ui:ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif}
 :root.light{color-scheme:light;--bg:#f3f5f7;--s1:#fff;--s2:#dfe5eb;--s3:#a9b4c0;--line:rgba(15,25,40,.12);--tx:#12171d;--mu:#535f6c;
   --acc:#3f6212;--acc2:rgba(63,98,18,.14);--pri:#a3e635;--prid:#65a30d;--pritx:#12171d;--fill:#65a30d;--fill2:#b5d67c;
   --warn:#8f5400;--bad:#b3261e;--steel:#7a8795;--s2d:#c3ccd5;--fire:#c2570c;--ice:#0b6aa2;--iced:#a9cfe6;--ices:#d8ecf8;--sets:#c2184a;--cardio:#0a7187}
 html.sim{--sat:47px;--sab:34px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);overflow:hidden;
+html,body{margin:0;height:var(--app-h);background:var(--bg);color:var(--tx);overflow:hidden;
   font:17px/1.35 var(--ui);-webkit-font-smoothing:antialiased;
   -webkit-user-select:none;user-select:none;overscroll-behavior:none}
 input{-webkit-user-select:text;user-select:text}
@@ -22,10 +22,14 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 svg{display:block}
 
 /* ---------- stacks & screens ---------- */
-#root{position:fixed;inset:0;overflow:hidden}
+/* One column: the screens, then the tab bar in normal flow at the end.
+   --app-h is 100%, except in an installed iOS app whose viewport is reported too short: there app.js (fitShell) sets the real screen height.
+   A fixed box at bottom:0 stops at that short viewport, so everything anchored to the bottom uses calc(100% - var(--app-h)). */
+#root{position:fixed;top:0;left:0;right:0;height:var(--app-h);display:flex;flex-direction:column;overflow:hidden}
+#screens{flex:1;min-height:0;position:relative;overflow:hidden;margin-bottom:calc(-1*var(--tbh))} /* runs on under the bar, for screens that hide it */
 .stack{position:absolute;inset:0;visibility:hidden}
 .stack.on{visibility:visible}
-.screen{position:absolute;inset:0;background:var(--bg);will-change:transform;transition:transform .3s var(--ease),filter .3s var(--ease)}
+.screen{--tb:0px;position:absolute;inset:0 0 var(--tbh);background:var(--bg);will-change:transform;transition:transform .3s var(--ease),filter .3s var(--ease)}
 .screen.under{transform:translateX(-28%);filter:brightness(.55)}
 .screen.enter{transform:translateX(100%)}
 .screen.drag{transition:none}
@@ -33,7 +37,7 @@ svg{display:block}
   padding:0 0 calc(var(--tb) + 24px)}
 .scroll::before{content:"";display:block;height:calc(var(--sat) + var(--nav))}
 input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-search-decoration{-webkit-appearance:none;appearance:none;display:none}
-.screen.notab{--tb:var(--sab)}
+.screen.notab{--tb:var(--sab);bottom:0}
 .screen.has-dock .scroll{padding-bottom:calc(var(--tb) + var(--dock,200px) + 12px)}
 .tabbar{transition:transform .3s var(--ease)}
 body.notabs .tabbar{transform:translateY(100%)}
@@ -85,7 +89,7 @@ body.notabs .tabbar{transform:translateY(100%)}
 .chip svg{width:14px;height:14px}
 
 /* tab bar */
-.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;height:var(--tb);padding-bottom:var(--sab);display:flex;justify-content:center;
+.tabbar{position:relative;flex:none;z-index:20;height:var(--tbh);padding-bottom:var(--sab);display:flex;justify-content:center;
   background:var(--s1);border-top:.5px solid var(--line)}
 .tabbar .in{display:flex;width:100%;max-width:600px}
 .tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--mu);font-size:10.5px;font-weight:500;min-height:48px}
@@ -193,12 +197,13 @@ body.notabs .tabbar{transform:translateY(100%)}
 .wk{font-size:15px;color:var(--mu);min-width:64px;text-align:right}
 
 /* sheets */
-.scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:30;opacity:0;transition:opacity .25s;pointer-events:none}
+.scrim{position:fixed;top:0;left:0;right:0;height:var(--app-h);background:rgba(0,0,0,.5);z-index:30;opacity:0;transition:opacity .25s;pointer-events:none}
 .scrim.on{opacity:1;pointer-events:auto}
-.sheet{position:fixed;left:0;right:0;bottom:0;z-index:31;max-width:600px;margin:0 auto;background:var(--s1);border-radius:22px 22px 0 0;
+.sheet{position:fixed;left:0;right:0;bottom:calc(100% - var(--app-h));z-index:31;max-width:600px;margin:0 auto;background:var(--s1);border-radius:22px 22px 0 0;
   padding:8px 16px calc(16px + var(--sab));max-height:86vh;overflow:auto;transform:translateY(105%);transition:transform .3s var(--ease);
   box-shadow:0 -2px 8px rgba(0,0,0,.18),0 -12px 40px rgba(0,0,0,.25)}
 .sheet.on{transform:none}
+.sheet:not(.on){box-shadow:none} /* parked just below the screen: its shadow must not smudge the tab bar */
 .sheet .grab{width:36px;height:5px;border-radius:3px;background:var(--s3);margin:0 auto 10px}
 .sheet h3{font-size:20px;margin:6px 4px 12px}
 

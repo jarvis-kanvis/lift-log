@@ -1,5 +1,5 @@
 // Lift Log service worker: app shell precached, thumbnails and CDN images cached on first view.
-const VERSION = "v7.0.1"; // bump on every deploy so installed apps pick up the new files
+const VERSION = "v7.0.2"; // bump on every deploy so installed apps pick up the new files
 const SHELL = "liftlog-shell-" + VERSION, THUMBS = "liftlog-thumbs-v1", IMGS = "liftlog-img-v1";
 const FILES = ["./", "index.html", "app.css", "coach.js", "plan.js", "sync.js", "path.js", "app.js", "data/ex.json", "data/how.json", "manifest.webmanifest",
   "fonts/bc-500.woff2", "fonts/bc-600.woff2", "fonts/bc-700.woff2",

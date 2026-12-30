@@ -3,3 +3,4 @@ tests/out/
 .DS_Store
 tests/tmp/
 shots-real/
+shots-gapfix/
